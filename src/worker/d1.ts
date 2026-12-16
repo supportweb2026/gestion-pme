@@ -29,4 +29,29 @@ export interface Env {
   PLATFORM_COMPANY?: string;
   /** Secret de signature des jetons : `wrangler secret put JWT_SECRET`. */
   JWT_SECRET?: string;
+  /**
+   * Envoi d'e-mails (Cloudflare Email Service, binding `send_email`). Absent : le lien
+   * « Mot de passe oublié » par e-mail est désactivé et l'administrateur garde la main.
+   */
+  EMAIL?: SendEmail;
+  /** Expéditeur des e-mails, sur un domaine validé dans Email Service (par défaut noreply@ido.ga). */
+  MAIL_FROM?: string;
+  /** Adresse publique de l'application, pour les liens envoyés par e-mail. */
+  APP_URL?: string;
+}
+
+/** Sous-ensemble de l'API d'envoi de Cloudflare Email Service utilisé par le Worker. */
+export interface SendEmail {
+  send(message: {
+    from: string | { email: string; name?: string };
+    to: string;
+    subject: string;
+    text: string;
+    html?: string;
+  }): Promise<{ messageId?: string }>;
+}
+
+/** Contexte d'exécution : travail à finir après la réponse (envoi d'e-mail). */
+export interface WorkContext {
+  waitUntil(promise: Promise<unknown>): void;
 }

@@ -2,7 +2,7 @@
  * Worker Cloudflare : sert l'API /api/* ; tout le reste (l'application) est
  * servi gratuitement par les « static assets » configurés dans wrangler.jsonc.
  */
-import type { D1PreparedStatement, Env } from "./d1.ts";
+import type { D1PreparedStatement, Env, WorkContext } from "./d1.ts";
 import { hashPassword, signToken, verifyPassword, verifyToken, type Session } from "./auth.ts";
 import {
   applyChange, canRead, checkChange, checkPermission, DATA_EPOCH, MAX_PULL, MAX_PUSH,
@@ -14,7 +14,7 @@ import { decodeHlc, encodeHlc } from "../shared/hlc.ts";
 import { allows, API_TOKEN_RE, parseScopes, type ApiScopes } from "../shared/apiKeys.ts";
 import { extendPaidUntil, PLANS, subscriptionInfo, TRIAL_DAYS, type CompanySubscription } from "../shared/plans.ts";
 import { hashRecoveryCode, newRecoveryCodes, newTotpSecret, otpauthUri, verifyTotp } from "../shared/totp.ts";
-import { handleConnections, handleConnector } from "./oauth.ts";
+import { handleConnections, handleConnector, randomToken, sha256 } from "./oauth.ts";
 import { isSignToken, parseSignPath, publicDoc, sameToken, shareable, signLock } from "../shared/publicDoc.ts";
 import { checkSignature } from "../shared/signature.ts";
 import { buildPortal, INVOICE_EXTRA_FIELDS, parsePortalPath, portalDocAllowed } from "../shared/portal.ts";
@@ -308,6 +308,118 @@ async function handleResetPassword(req: Request, env: Env, s: Session) {
   ]);
   // Téléphone perdu : le mot de passe provisoire retire aussi la double authentification.
   await env.DB.prepare(`UPDATE users SET totp_enabled = 0, totp_secret = NULL, totp_recovery = NULL WHERE id = ?`).bind(id).run().catch(() => {});
+  return json({ ok: true });
+}
+
+/** Lien « mot de passe oublié » : valable 30 minutes, une seule fois. */
+const RESET_TTL_MS = 30 * 60_000;
+/** Demandes par heure : par adresse e-mail, et par connexion (IP). */
+const RESET_PER_EMAIL_HOUR = 3;
+const RESET_PER_IP_HOUR = 10;
+const DEFAULT_MAIL_FROM = "noreply@ido.ga";
+
+const escapeHtml = (t: string) => t.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
+
+/** Compte une demande dans l'heure ; refuse au-delà de la limite. */
+async function countResetRequest(env: Env, key: string, max: number): Promise<boolean> {
+  const hour = now().slice(0, 13);
+  const row = await env.DB.prepare(
+    `INSERT INTO reset_limits (key, hour, count) VALUES (?, ?, 1)
+     ON CONFLICT(key, hour) DO UPDATE SET count = count + 1 RETURNING count`,
+  ).bind(key, hour).first<{ count: number }>();
+  return (row?.count ?? 1) <= max;
+}
+
+/**
+ * Mot de passe oublié, étape 1 : la personne donne son e-mail, Gestia lui envoie un lien.
+ * La réponse est toujours la même, que le compte existe ou non, et le travail (recherche
+ * du compte, envoi) se fait après la réponse : ni le texte ni le temps de réponse ne
+ * révèlent qui a un compte. Seule l'empreinte du lien est gardée en base.
+ */
+async function handleForgotPassword(req: Request, env: Env, ctx?: WorkContext) {
+  const mailer = env.EMAIL;
+  if (!mailer) throw new HttpError(503, "l'envoi d'e-mails n'est pas encore activé : demandez à votre administrateur");
+  const body = await readJson<Record<string, unknown>>(req);
+  const email = str(body.email, "e-mail").toLowerCase();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new HttpError(400, "adresse e-mail invalide");
+  const ip = req.headers.get("cf-connecting-ip") ?? "local";
+  // Les deux compteurs avancent pour toute demande, compte existant ou non.
+  const okIp = await countResetRequest(env, `ip:${ip}`, RESET_PER_IP_HOUR);
+  const okEmail = await countResetRequest(env, `email:${email}`, RESET_PER_EMAIL_HOUR);
+  if (!okIp || !okEmail) throw new HttpError(429, "trop de demandes, réessayez dans une heure");
+
+  const appUrl = (env.APP_URL || new URL(req.url).origin).replace(/\/+$/, "");
+  const work = sendResetLink(env, mailer, email, appUrl).catch((e) => console.error("mot de passe oublié :", e instanceof Error ? e.message : e));
+  if (ctx) ctx.waitUntil(work);
+  else await work;
+  return json({ ok: true });
+}
+
+async function sendResetLink(env: Env, mailer: NonNullable<Env["EMAIL"]>, email: string, appUrl: string) {
+  const user = await env.DB.prepare(
+    `SELECT u.id, u.name FROM users u JOIN companies c ON c.id = u.company_id
+     WHERE u.email = ? AND u.active = 1 AND c.status != 'suspended'`,
+  ).bind(email).first<{ id: string; name: string }>();
+  if (!user) return;
+  const token = randomToken(32);
+  const created = now();
+  await env.DB.batch([
+    // Un seul lien valable à la fois : les précédents ne servent plus.
+    env.DB.prepare(`UPDATE password_resets SET used_at = ? WHERE user_id = ? AND used_at IS NULL`).bind(created, user.id),
+    env.DB.prepare(`INSERT INTO password_resets (token_hash, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)`)
+      .bind(await sha256(token), user.id, created, new Date(Date.now() + RESET_TTL_MS).toISOString()),
+  ]);
+  // Le jeton est dans la partie « # » du lien : le navigateur ne l'envoie jamais au serveur
+  // (ni journaux, ni en-tête Referer).
+  const link = `${appUrl}/#reinitialiser=${token}`;
+  const text = [
+    `Bonjour ${user.name},`,
+    "",
+    "Vous avez demandé à changer votre mot de passe Gestia. Ouvrez ce lien pour en choisir un nouveau :",
+    link,
+    "",
+    "Le lien est valable 30 minutes et ne sert qu'une fois.",
+    "Si vous n'avez rien demandé, ignorez cet e-mail : votre mot de passe actuel reste valable.",
+    "",
+    "Gestia",
+  ].join("\n");
+  const html = `<p>Bonjour ${escapeHtml(user.name)},</p>
+<p>Vous avez demandé à changer votre mot de passe Gestia. Cliquez sur le bouton pour en choisir un nouveau.</p>
+<p><a href="${escapeHtml(link)}" style="display:inline-block;padding:10px 18px;background:#1d4ed8;color:#fff;border-radius:6px;text-decoration:none">Choisir un nouveau mot de passe</a></p>
+<p>Le lien est valable 30 minutes et ne sert qu'une fois.<br>Si vous n'avez rien demandé, ignorez cet e-mail : votre mot de passe actuel reste valable.</p>
+<p>Gestia</p>`;
+  await mailer.send({
+    from: { email: env.MAIL_FROM || DEFAULT_MAIL_FROM, name: "Gestia" },
+    to: email,
+    subject: "Gestia : changer votre mot de passe",
+    text,
+    html,
+  });
+}
+
+/**
+ * Mot de passe oublié, étape 2 : le lien reçu par e-mail et le nouveau mot de passe.
+ * Le lien est consommé d'un seul coup (pas de double usage), les appareils de la personne
+ * sont déconnectés. La double authentification reste en place : l'e-mail ne la remplace pas.
+ */
+async function handleForgotReset(req: Request, env: Env) {
+  const body = await readJson<Record<string, unknown>>(req);
+  const token = str(body.token, "lien", 128);
+  const password = str(body.password, "mot de passe");
+  if (password.length < MIN_PASSWORD) throw new HttpError(400, `mot de passe trop court (${MIN_PASSWORD} caractères minimum)`);
+  const invalid = new HttpError(400, "lien invalide ou expiré : demandez-en un nouveau");
+  if (!/^[A-Za-z0-9_-]{40,64}$/.test(token)) throw invalid;
+  const claimed = await env.DB.prepare(
+    `UPDATE password_resets SET used_at = ? WHERE token_hash = ? AND used_at IS NULL AND expires_at > ? RETURNING user_id`,
+  ).bind(now(), await sha256(token), now()).first<{ user_id: string }>();
+  if (!claimed) throw invalid;
+  const user = await env.DB.prepare(`SELECT id, email FROM users WHERE id = ? AND active = 1`).bind(claimed.user_id).first<{ id: string; email: string }>();
+  if (!user) throw invalid;
+  await env.DB.batch([
+    env.DB.prepare(`UPDATE users SET password_hash = ?, must_change_password = 0 WHERE id = ?`).bind(await hashPassword(password), user.id),
+    env.DB.prepare(`UPDATE devices SET revoked = 1 WHERE user_id = ?`).bind(user.id),
+    env.DB.prepare(`DELETE FROM login_attempts WHERE key = ?`).bind(user.email),
+  ]);
   return json({ ok: true });
 }
 
@@ -1041,7 +1153,7 @@ async function handlePublicPortal(req: Request, env: Env, path: string) {
   return json({ company: view.company, client: view.client, ...buildPortal({ companyId: link.companyId, quotes, invoices, payments, credits, today: today() }) });
 }
 
-async function route(req: Request, env: Env): Promise<Response> {
+async function route(req: Request, env: Env, ctx?: WorkContext): Promise<Response> {
   const url = new URL(req.url);
   const p = url.pathname;
   const m = req.method;
@@ -1063,10 +1175,12 @@ async function route(req: Request, env: Env): Promise<Response> {
         support = { name: d.name ?? "Gestia", email: d.email ?? "", phone: d.phone ?? "" };
       }
     }
-    return json({ signup: true, support });
+    return json({ signup: true, support, passwordReset: !!env.EMAIL });
   }
   if (p === "/api/signup" && m === "POST") return handleSignup(req, env);
   if (p === "/api/login" && m === "POST") return handleLogin(req, env);
+  if (p === "/api/password/forgot" && m === "POST") return handleForgotPassword(req, env, ctx);
+  if (p === "/api/password/reset" && m === "POST") return handleForgotReset(req, env);
   if (p === "/api/errors" && m === "POST") return handleClientError(req, env);
   if (p.startsWith("/api/public/sign/")) return handlePublicSign(req, env, p.slice("/api/public".length));
   if (p.startsWith("/api/public/portal/")) return handlePublicPortal(req, env, p.slice("/api/public/portal".length));
@@ -1110,14 +1224,14 @@ export function withSecurityHeaders(res: Response): Response {
 }
 
 export default {
-  async fetch(req: Request, env: Env): Promise<Response> {
-    return withSecurityHeaders(await handle(req, env));
+  async fetch(req: Request, env: Env, ctx?: WorkContext): Promise<Response> {
+    return withSecurityHeaders(await handle(req, env, ctx));
   },
 };
 
-async function handle(req: Request, env: Env): Promise<Response> {
+async function handle(req: Request, env: Env, ctx?: WorkContext): Promise<Response> {
     try {
-      return await route(req, env);
+      return await route(req, env, ctx);
     } catch (e) {
       if (e instanceof HttpError) return json({ error: e.message }, e.status);
       const message = e instanceof Error ? e.message : String(e);

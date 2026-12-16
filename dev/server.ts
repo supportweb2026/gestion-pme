@@ -8,6 +8,7 @@ import { mkdirSync, readFileSync, existsSync, statSync } from "node:fs";
 import { join, extname, normalize } from "node:path";
 import worker from "../src/worker/index.ts";
 import { createLocalD1 } from "./d1-local.ts";
+import type { SendEmail } from "../src/worker/d1.ts";
 import { isConnectorPath } from "../src/worker/oauth.ts";
 
 const root = join(import.meta.dirname, "..");
@@ -15,12 +16,16 @@ const dist = join(root, "dist");
 const port = Number(process.env.PORT ?? 8787);
 const dbPath = process.env.DB_PATH ?? join(root, "dev", "data", "local.sqlite");
 if (dbPath !== ":memory:") mkdirSync(join(dbPath, ".."), { recursive: true });
-const env: { DB: ReturnType<typeof createLocalD1>; FILES: ReturnType<typeof createLocalD1>; JWT_SECRET: string; PLATFORM_COMPANY?: string } = {
+const env: { DB: ReturnType<typeof createLocalD1>; FILES: ReturnType<typeof createLocalD1>; JWT_SECRET: string; PLATFORM_COMPANY?: string; EMAIL?: SendEmail } = {
   DB: createLocalD1(dbPath, join(root, "migrations")),
   FILES: createLocalD1(":memory:"),
   JWT_SECRET: "dev-local-secret-0123456789-0123456789",
   PLATFORM_COMPANY: process.env.PLATFORM_COMPANY,
 };
+// DEV_EMAIL=console : les e-mails (mot de passe oublié) s'affichent dans le terminal, rien ne part.
+if (process.env.DEV_EMAIL === "console") {
+  env.EMAIL = { async send(m) { console.log(`\n--- e-mail à ${m.to} : ${m.subject}\n${m.text}\n---\n`); return {}; } };
+}
 
 /** En local, la première entreprise créée tient le rôle d'éditeur (comme IDO en production). */
 async function resolvePlatform() {

@@ -27,8 +27,20 @@ type Boot =
   | { kind: "auth"; db: LocalDb }
   | { kind: "ready"; db: LocalDb; session: Session };
 
+/**
+ * Lien « mot de passe oublié » reçu par e-mail (#reinitialiser=…) : le jeton est lu une
+ * fois puis retiré de l'adresse, pour qu'il ne reste ni dans l'historique ni à l'écran.
+ */
+function takeResetToken(): string | null {
+  const m = /^#reinitialiser=([A-Za-z0-9_-]{40,64})$/.exec(location.hash);
+  if (!location.hash.startsWith("#reinitialiser=")) return null;
+  history.replaceState(null, "", location.pathname);
+  return m ? m[1] : "";
+}
+
 export function App() {
   const [boot, setBoot] = useState<Boot>({ kind: "loading" });
+  const [resetToken, setResetToken] = useState<string | null>(takeResetToken);
 
   useEffect(() => {
     LocalDb.open().then(async (db) => {
@@ -47,6 +59,7 @@ export function App() {
     }
   }
 
+  if (resetToken !== null) return <ResetPasswordScreen token={resetToken} onDone={() => setResetToken(null)} />;
   if (boot.kind === "loading") return <div className="center muted">Ouverture…</div>;
   if (boot.kind === "locked") {
     return (
@@ -155,7 +168,7 @@ function PinScreen({ onPin, onForgot }: { onPin: (pin: string) => Promise<boolea
   );
 }
 
-interface Support { name?: string; email?: string; phone?: string }
+interface Support { name?: string; email?: string; phone?: string; passwordReset?: boolean }
 
 /** Coordonnées de l'équipe Gestia, mémorisées pour être affichées hors ligne. */
 function useSupport(): Support {
@@ -163,10 +176,11 @@ function useSupport(): Support {
     try { return JSON.parse(localStorage.getItem("support") ?? "{}"); } catch { return {}; }
   });
   useEffect(() => {
-    api<{ support?: Support }>("/api/status")
+    api<{ support?: Support; passwordReset?: boolean }>("/api/status")
       .then((r) => {
-        setSupport(r.support ?? {});
-        try { localStorage.setItem("support", JSON.stringify(r.support ?? {})); } catch { /* stockage indisponible */ }
+        const next = { ...(r.support ?? {}), passwordReset: !!r.passwordReset };
+        setSupport(next);
+        try { localStorage.setItem("support", JSON.stringify(next)); } catch { /* stockage indisponible */ }
       })
       .catch(() => {});
   }, []);
@@ -191,6 +205,7 @@ function AuthScreen({ db, onSession }: { db: LocalDb; onSession: (s: Session) =>
   const [busy, setBusy] = useState(false);
   // Double authentification : identifiants gardés le temps de saisir le code.
   const [otpFor, setOtpFor] = useState<{ email: string; password: string } | null>(null);
+  const [forgot, setForgot] = useState(false);
   const support = useSupport();
 
   function switchTo(m: "login" | "signup") {
@@ -225,6 +240,8 @@ function AuthScreen({ db, onSession }: { db: LocalDb; onSession: (s: Session) =>
       setBusy(false);
     }
   }
+
+  if (forgot) return <ForgotPasswordScreen onBack={() => setForgot(false)} />;
 
   return (
     <div className="auth">
@@ -265,11 +282,15 @@ function AuthScreen({ db, onSession }: { db: LocalDb; onSession: (s: Session) =>
         {mode === "login" ? (
           <>
             <p className="auth-switch">Nouvelle entreprise ? <button type="button" className="link" onClick={() => switchTo("signup")}>Créer mon entreprise</button></p>
-            <details className="small muted">
-              <summary>Mot de passe oublié ?</summary>
-              <p>Un mot de passe provisoire se crée dans Réglages › Équipe. Si personne dans votre espace ne peut le faire, écrivez à l'équipe Gestia.</p>
-              <SupportLine support={support} prefix="Équipe Gestia :" />
-            </details>
+            {support.passwordReset ? (
+              <p className="small"><button type="button" className="link" onClick={() => setForgot(true)}>Mot de passe oublié ?</button></p>
+            ) : (
+              <details className="small muted">
+                <summary>Mot de passe oublié ?</summary>
+                <p>Un mot de passe provisoire se crée dans Réglages › Équipe. Si personne dans votre espace ne peut le faire, écrivez à l'équipe Gestia.</p>
+                <SupportLine support={support} prefix="Équipe Gestia :" />
+              </details>
+            )}
           </>
         ) : (
           <p className="auth-switch">Déjà un compte ? <button type="button" className="link" onClick={() => switchTo("login")}>Se connecter</button></p>
@@ -281,6 +302,103 @@ function AuthScreen({ db, onSession }: { db: LocalDb; onSession: (s: Session) =>
         </ul>
       </form>
       )}
+    </div>
+  );
+}
+
+const capitalize = (m: string) => m.charAt(0).toUpperCase() + m.slice(1) + ".";
+
+/** Mot de passe oublié : Gestia envoie un lien à l'adresse du compte. */
+function ForgotPasswordScreen({ onBack }: { onBack: () => void }) {
+  const [sentTo, setSentTo] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  async function submit(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const email = String(new FormData(e.currentTarget).get("email") ?? "").trim();
+    setBusy(true);
+    setError(null);
+    try {
+      await api("/api/password/forgot", { email });
+      setSentTo(email);
+    } catch (err) {
+      setError(err instanceof ApiError ? capitalize(err.message) : "Serveur injoignable : cette demande a besoin d'internet.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="auth">
+      <form className="card auth-card" onSubmit={submit}>
+        <GestiaLogo full />
+        <h1>Mot de passe oublié</h1>
+        {sentTo ? (
+          <>
+            <p>Si un compte Gestia existe pour {sentTo}, un e-mail vient de partir avec un lien pour choisir un nouveau mot de passe.</p>
+            <p className="muted small">Le lien est valable 30 minutes. Pensez à regarder dans les courriers indésirables.</p>
+          </>
+        ) : (
+          <>
+            <p className="muted">Saisissez l'e-mail de votre compte : vous recevrez un lien pour choisir un nouveau mot de passe.</p>
+            <label>E-mail<input name="email" type="email" required autoFocus autoComplete="email" /></label>
+            {error && <p className="error" role="alert">{error}</p>}
+            <button className="primary" disabled={busy}>{busy ? "Patientez…" : "Recevoir le lien"}</button>
+          </>
+        )}
+        <p className="auth-switch"><button type="button" className="link" onClick={onBack}>Revenir à la connexion</button></p>
+      </form>
+    </div>
+  );
+}
+
+/** Nouveau mot de passe, depuis le lien reçu par e-mail. */
+function ResetPasswordScreen({ token, onDone }: { token: string; onDone: () => void }) {
+  const [done, setDone] = useState(false);
+  const [error, setError] = useState<string | null>(token ? null : "Ce lien est incomplet : demandez-en un nouveau depuis l'écran de connexion.");
+  const [busy, setBusy] = useState(false);
+
+  async function submit(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const f = Object.fromEntries(new FormData(e.currentTarget)) as Record<string, string>;
+    if (f.password !== f.confirm) return setError("Les deux mots de passe ne correspondent pas.");
+    setBusy(true);
+    setError(null);
+    try {
+      await api("/api/password/reset", { token, password: f.password });
+      setDone(true);
+    } catch (err) {
+      setError(err instanceof ApiError ? capitalize(err.message) : "Serveur injoignable : cette étape a besoin d'internet.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="auth">
+      <form className="card auth-card" onSubmit={submit}>
+        <GestiaLogo full />
+        <h1>Nouveau mot de passe</h1>
+        {done ? (
+          <>
+            <p>Votre mot de passe est changé. Vos appareils ont été déconnectés : reconnectez-vous avec le nouveau mot de passe.</p>
+            <button type="button" className="primary" onClick={onDone}>Se connecter</button>
+          </>
+        ) : (
+          <>
+            {token && (
+              <>
+                <label>Nouveau mot de passe<input name="password" type="password" required minLength={8} autoFocus autoComplete="new-password" /></label>
+                <label>Confirmer<input name="confirm" type="password" required minLength={8} autoComplete="new-password" /></label>
+              </>
+            )}
+            {error && <p className="error" role="alert">{error}</p>}
+            {token && <button className="primary" disabled={busy}>{busy ? "Patientez…" : "Enregistrer"}</button>}
+            <p className="auth-switch"><button type="button" className="link" onClick={onDone}>Revenir à la connexion</button></p>
+          </>
+        )}
+      </form>
     </div>
   );
 }

@@ -144,10 +144,12 @@ Les abonnements sont encaissés hors ligne (virement, mobile money) puis enregis
 - TVA calculée au régime des débits ; régime, taxes annexes et formulaire officiel à
   faire valider par le comptable. Pas encore d'amortissements ni de paie automatisés.
 - Un changement de rôle prend effet à la synchronisation suivante de la personne.
-- Pas d'envoi d'e-mail par le serveur (offre gratuite) : les documents partent depuis l'appareil
-  (PDF partagé sur téléphone ; sur ordinateur, PDF téléchargé puis joint au message prérempli).
-  Un mot de passe oublié passe par l'administrateur
-  de l'entreprise, ou par l'équipe Gestia pour un administrateur.
+- Les documents partent depuis l'appareil, pas depuis le serveur (PDF partagé sur téléphone ;
+  sur ordinateur, PDF téléchargé puis joint au message prérempli).
+- Mot de passe oublié : lien par e-mail depuis noreply@ido.ga (valable 30 minutes, une seule fois,
+  appareils déconnectés, double authentification conservée), dès que l'envoi d'e-mails Cloudflare
+  est branché (voir docs/exploitation.md, section 7). Sans lui, l'administrateur de l'entreprise
+  crée un mot de passe provisoire, ou l'équipe Gestia pour un administrateur.
 - Paiement des abonnements non automatisé (pas de passerelle de paiement en ligne).
 - Offre gratuite Cloudflare : 5 millions de lectures et 100 000 écritures D1 par jour, 5 Go
   au total, pour toutes les entreprises réunies ; à surveiller dans le tableau de bord Cloudflare

@@ -28,6 +28,9 @@
     }
   ],
   // Entreprise éditrice (IDO) : ses administrateurs gèrent la plateforme Gestia.
-  "vars": { "PLATFORM_COMPANY": "a6de1303-7072-48ba-8dac-c259e192f4dd" },
+  "vars": { "PLATFORM_COMPANY": "a6de1303-7072-48ba-8dac-c259e192f4dd", "APP_URL": "https://gestia.ido.ga", "MAIL_FROM": "noreply@ido.ga" },
+  // E-mails « mot de passe oublié » (Cloudflare Email Service). Éteint tant que ido.ga
+  // n'est pas validé dans Email Service : voir docs/exploitation.md, section 7.
+  // "send_email": [{ "name": "EMAIL", "allowed_sender_addresses": ["noreply@ido.ga"] }],
   "observability": { "enabled": true }
 }
