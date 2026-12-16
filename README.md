@@ -59,10 +59,12 @@ Lot 2 — comptabilité SYSCOHADA :
   (journaux VE, CA, BQ, MM), plus écritures diverses (OD) saisies et contrôlées ;
 - journal, grand livre, balance générale et balance clients, compte de résultat avec soldes
   intermédiaires (marge, valeur ajoutée, EBE), bilan ;
-- déclaration de TVA (collectée, déductible, nette ou crédit, bases par taux) ;
+- déclaration de TVA (collectée, déductible, nette ou crédit, bases par taux), au régime choisi
+  dans Réglages : débits (à la facturation) ou encaissements (au prorata des sommes reçues) ;
 - clôture des périodes, appliquée par le serveur ;
 - export CSV des écritures (colonnes de type FEC) et de la balance pour le cabinet ;
-- droits par rôle vérifiés par le serveur (écritures, réglages, validation des dépenses).
+- droits par rôle vérifiés par le serveur (écritures, réglages, validation des dépenses ;
+  hors direction et comptable, une dépense se saisit à son nom, en attente, et ne change plus une fois validée).
 
 Lot 1 — ventes complètes hors ligne :
 

@@ -6,6 +6,7 @@ import { EXPENSE_CATEGORIES } from "../../shared/accounting.ts";
 import { prepareReceipt, ReceiptViewer } from "../receipts.tsx";
 import { POSTE_LABELS, POSTES } from "../../shared/projectBudget.ts";
 import { stagesOf } from "../../shared/projectControl.ts";
+import { expenseVatRates, fiscalSettings } from "../../shared/taxes.ts";
 
 export { EXPENSE_CATEGORIES };
 
@@ -25,6 +26,8 @@ export function Expenses() {
   const [month, setMonth] = useState(today().slice(0, 7));
   const [editing, setEditing] = useState<SyncRecord | "new" | null>(null);
   const approver = can.approveExpenses(session.user.role);
+  // Le comptable saisit des dépenses validées d'office et peut les corriger (règle du serveur).
+  const booker = approver || session.user.role === "accountant";
   const ownOnly = session.user.role === "employee";
 
   const visible = all.filter((e) => !ownOnly || e.data.created_by === session.user.id);
@@ -37,7 +40,9 @@ export function Expenses() {
   for (const e of approved) byCategory.set(text(e.data.category), (byCategory.get(text(e.data.category)) ?? 0) + Number(e.data.amount ?? 0));
   const pending = visible.filter((e) => e.data.status === "pending");
 
-  const closedUntil = text(useSettings().closed_until);
+  const settings = useSettings();
+  const closedUntil = text(settings.closed_until);
+  const vatRates = fiscalSettings(settings).vatRates;
   const [formError, setFormError] = useState<string | null>(null);
   const [receipt, setReceipt] = useState<Blob | null>(null);
   const [viewing, setViewing] = useState<string | null>(null);
@@ -60,10 +65,15 @@ export function Expenses() {
       setFormError(`Période clôturée jusqu'au ${formatDate(closedUntil)} : choisissez une date ultérieure.`);
       return;
     }
+    const amount = Math.round(Number(f.amount.replace(/\s/g, "").replace(",", ".")) || 0);
+    if (amount <= 0) {
+      setFormError("Indiquez un montant supérieur à zéro.");
+      return;
+    }
     setFormError(null);
     const values: Record<string, unknown> = {
       date: f.date,
-      amount: Math.round(Number(f.amount.replace(/\s/g, "")) || 0),
+      amount,
       vat_rate: Number(f.vat_rate) || 0,
       category: f.category,
       supplier: f.supplier.trim(),
@@ -81,7 +91,7 @@ export function Expenses() {
     }
     if (editing === "new") {
       Object.assign(values, {
-        status: approver || session.user.role === "accountant" ? "approved" : "pending",
+        status: booker ? "approved" : "pending",
         created_by: session.user.id,
         created_by_name: session.user.name,
       });
@@ -100,7 +110,8 @@ export function Expenses() {
 
   const v = (k: string, fallback = "") => (editing && editing !== "new" ? text(editing.data[k]) : fallback);
   const canEdit = (e: SyncRecord) =>
-    !(closedUntil && text(e.data.date) <= closedUntil) && (approver || (e.data.created_by === session.user.id && e.data.status !== "approved"));
+    !(closedUntil && text(e.data.date) <= closedUntil)
+    && (booker || (e.data.created_by === session.user.id && (e.data.status === "pending" || e.data.status === "rejected")));
 
   return (
     <section>
@@ -158,8 +169,7 @@ export function Expenses() {
             TVA récupérable
             <select name="vat_rate" defaultValue={v("vat_rate", "0")}>
               <option value="0">Aucune</option>
-              <option value="18">18 %</option>
-              <option value="10">10 %</option>
+              {expenseVatRates(vatRates, Number(v("vat_rate", "0")) || 0).map((r) => <option key={r} value={String(r)}>{r} %</option>)}
             </select>
           </label>
           <label>

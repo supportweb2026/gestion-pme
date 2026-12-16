@@ -88,16 +88,8 @@ export const TAB_LABELS: Record<Tab, string> = {
  * une pastille « Bientôt », ils affichent une page d'attente au lieu de l'écran.
  * Retirer une ligne ici suffit pour ouvrir le module.
  */
-const COMING_SOON_MODULES: Partial<Record<Tab, { title: string; points: string[] }>> = {
-  expenses: {
-    title: "Dépenses",
-    points: ["Saisie des dépenses par catégorie", "Justificatifs photographiés, même hors ligne", "Circuit de validation avant paiement"],
-  },
-  accounting: {
-    title: "Comptabilité SYSCOHADA",
-    points: ["Journal, grand livre et balance générés depuis vos factures", "Déclaration de TVA", "Export pour le cabinet comptable"],
-  },
-};
+// Dépenses et Comptabilité ouvertes en décembre 2026 : plus aucun module en attente.
+const COMING_SOON_MODULES: Partial<Record<Tab, { title: string; points: string[] }>> = {};
 
 /** Aperçu interne (recette) : localStorage « gestia:apercu-modules » = « 1 » ouvre tous les modules. */
 const previewAll = (() => {

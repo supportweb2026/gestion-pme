@@ -163,7 +163,8 @@ test("droits : un commercial ne passe pas d'écriture comptable, un employé ne 
   await call("/api/users", { name: "Paul", email: "paul@sodepsi.ga", role: "sales", password: "commercial2" }, tokenA);
   await call("/api/users", { name: "Léa", email: "lea@sodepsi.ga", role: "employee", password: "employee12" }, tokenA);
   const sales = (await call("/api/login", { email: "paul@sodepsi.ga", password: "commercial2", deviceId: "device-eeee-0005" })).data.token;
-  const emp = (await call("/api/login", { email: "lea@sodepsi.ga", password: "employee12", deviceId: "device-ffff-0006" })).data.token;
+  const empLogin = (await call("/api/login", { email: "lea@sodepsi.ga", password: "employee12", deviceId: "device-ffff-0006" })).data;
+  const emp = empLogin.token;
   const salesClock = new HlcClock("device-eeee-0005");
   const empClock = new HlcClock("device-ffff-0006");
 
@@ -172,8 +173,21 @@ test("droits : un commercial ne passe pas d'écriture comptable, un employé ne 
 
   const selfApproved = change(empClock, "expenses", "dep-000001", { date: "2026-10-01", amount: 5000, status: "approved", created_by: "x" });
   assert.match((await call("/api/sync", { changes: [selfApproved], since: 0 }, emp)).data.rejected[0].reason, /direction/);
-  const pending = change(empClock, "expenses", "dep-000002", { date: "2026-10-01", amount: 5000, status: "pending" });
+  const pending = change(empClock, "expenses", "dep-000002", { date: "2026-10-01", amount: 5000, status: "pending", created_by: empLogin.user.id });
   assert.equal((await call("/api/sync", { changes: [pending], since: 0 }, emp)).data.accepted.length, 1);
+  // Une fois validée par la direction, l'employée ne peut plus la modifier ni la supprimer.
+  const approve = change(clockA, "expenses", "dep-000002", { status: "approved" });
+  assert.equal((await call("/api/sync", { changes: [approve], since: 0 }, tokenA)).data.accepted.length, 1);
+  const edit = change(empClock, "expenses", "dep-000002", { amount: 50000 });
+  assert.match((await call("/api/sync", { changes: [edit], since: 0 }, emp)).data.rejected[0].reason, /déjà validée/);
+  const drop = change(empClock, "expenses", "dep-000002", { _deleted: true });
+  assert.match((await call("/api/sync", { changes: [drop], since: 0 }, emp)).data.rejected[0].reason, /déjà validée/);
+  // Sans statut, une dépense passerait pour validée en comptabilité : refusée hors direction.
+  const noStatus = change(salesClock, "expenses", "dep-000003", { date: "2026-10-01", amount: 5000 });
+  assert.match((await call("/api/sync", { changes: [noStatus], since: 0 }, sales)).data.rejected[0].reason, /propre nom|validation/);
+  // Un commercial ne modifie pas la dépense d'une autre personne.
+  const other = change(salesClock, "expenses", "dep-000002", { amount: 1 });
+  assert.match((await call("/api/sync", { changes: [other], since: 0 }, sales)).data.rejected[0].reason, /autre utilisateur/);
   const client = change(empClock, "clients", "client-9999", { name: "X" });
   assert.match((await call("/api/sync", { changes: [client], since: 0 }, emp)).data.rejected[0].reason, /rôle/);
 });

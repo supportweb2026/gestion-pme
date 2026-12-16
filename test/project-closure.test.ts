@@ -283,7 +283,7 @@ test("CA6.4 et RG17.1 : projet clôturé en lecture seule côté serveur, sauf d
   assert.equal(checkPermission(director, done, change("projects", "prj-1", { closure_answers: { next: "Prévoir 10 % d'heures en plus" } }), "", ctx), null);
   assert.match(checkChange(done, change("projects", "prj-1", { closure_answers: { autre: "x" } }))!, /contenu invalide/);
   // Dépenses et factures : la comptabilité et la direction peuvent encore en rattacher, pas les autres.
-  const expense = change("expenses", "exp-1", { project_id: "prj-1", date: TODAY, amount: 18_000, created_by: "u-junior" });
+  const expense = change("expenses", "exp-1", { project_id: "prj-1", date: TODAY, amount: 18_000, status: "pending", created_by: "u-junior" });
   assert.match(checkPermission(emp, null, expense, "", ctx)!, /rattacher/);
   assert.equal(checkPermission(accountant, null, expense, "", ctx), null);
   assert.equal(checkPermission(accountant, null, change("invoices", "inv-solde", { project_id: "prj-1", status: "draft" }), "", ctx), null);

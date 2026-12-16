@@ -220,7 +220,19 @@ export function checkPermission(actor: Actor, existing: SyncRecord | null, chang
     const deciding = status === "approved" || status === "rejected";
     const approver = ["admin", "director", "accountant"].includes(actor.role);
     if (deciding && !approver) return "validation des dépenses réservée à la direction";
-    if (actor.role === "employee" && existing && existing.data.created_by !== actor.userId) return "dépense d'un autre utilisateur";
+    if (!approver) {
+      // Hors direction et comptable : on ne saisit que ses propres dépenses, qui attendent
+      // une validation, et on ne touche plus à une dépense validée (elle est comptabilisée).
+      if (!existing || existing.data._deleted) {
+        if (change.patch.created_by !== actor.userId) return "une dépense se saisit à son propre nom";
+        if (change.patch.status !== "pending") return "une nouvelle dépense attend la validation de la direction";
+      } else {
+        if (existing.data.created_by !== actor.userId) return "dépense d'un autre utilisateur";
+        if ("created_by" in change.patch && change.patch.created_by !== actor.userId) return "dépense d'un autre utilisateur";
+        const st = existing.data.status;
+        if (st !== "pending" && st !== "rejected") return "dépense déjà validée : seule la direction peut la modifier";
+      }
+    }
   }
 
   if (change.tbl === "time_entries" && actor.role === "employee") {
