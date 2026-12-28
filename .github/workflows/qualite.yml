@@ -1,0 +1,49 @@
+# Contrôles qualité (Kit IDO) à chaque pull request. Ne déploie rien.
+name: Qualité
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  qualite:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - name: Installation
+        run: npm ci --ignore-scripts
+      # Dette connue (voir CLAUDE.md) : informatif tant qu'elle n'est pas résorbée, puis bloquant.
+      - name: Types (informatif)
+        continue-on-error: true
+        run: npx --no-install tsc --noEmit
+      # Dette connue (voir CLAUDE.md) : informatif tant qu'elle n'est pas résorbée, puis bloquant.
+      - name: Tests (informatif)
+        continue-on-error: true
+        run: npm run test
+      - name: Build
+        run: npm run build
+      # Dette connue (voir CLAUDE.md) : informatif tant qu'elle n'est pas résorbée, puis bloquant.
+      - name: Dépendances, failles hautes et critiques (informatif)
+        continue-on-error: true
+        run: npm audit --audit-level=high --omit=dev
+
+  secrets:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Recherche de secrets (gitleaks)
+        run: |
+          docker run --rm -v "$PWD:/repo" -w /repo ghcr.io/gitleaks/gitleaks:v8.28.0 \
+            git /repo --redact --no-banner --exit-code 1

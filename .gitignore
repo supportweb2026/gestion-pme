@@ -8,3 +8,7 @@ dev/data/
 test-results/
 .env
 .env.*
+
+# Secrets locaux (standards IDO)
+!.env.example
+!.dev.vars.example

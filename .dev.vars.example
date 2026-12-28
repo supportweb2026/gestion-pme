@@ -1,0 +1,5 @@
+# Copier pour le développement local (fichier jamais versionné). Noms seulement, aucune valeur.
+# Secret de signature des jetons de session (wrangler secret put JWT_SECRET)
+JWT_SECRET=
+# Identifiant de l'entreprise éditrice (déjà dans wrangler.jsonc)
+PLATFORM_COMPANY=
