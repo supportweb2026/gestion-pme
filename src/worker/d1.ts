@@ -21,10 +21,26 @@ export interface D1Database {
   batch(statements: D1PreparedStatement[]): Promise<D1Result[]>;
 }
 
+/** Sous-ensemble de l'API Cloudflare R2 utilisé pour les justificatifs (implémenté par dev/r2-local.ts). */
+export interface R2ObjectBody {
+  httpMetadata?: { contentType?: string };
+  arrayBuffer(): Promise<ArrayBuffer>;
+}
+
+export interface R2Bucket {
+  head(key: string): Promise<unknown | null>;
+  get(key: string): Promise<R2ObjectBody | null>;
+  put(
+    key: string,
+    value: ArrayBuffer | Uint8Array,
+    options?: { httpMetadata?: { contentType?: string }; customMetadata?: Record<string, string> },
+  ): Promise<unknown>;
+}
+
 export interface Env {
   DB: D1Database;
-  /** Base des justificatifs (photos, PDF), séparée pour ne pas alourdir la base principale. */
-  FILES?: D1Database;
+  /** Stockage R2 des justificatifs et pièces jointes (photos, PDF). */
+  FILES?: R2Bucket;
   /** Entreprise éditrice : ses administrateurs gèrent la plateforme (abonnements, comptes). */
   PLATFORM_COMPANY?: string;
   /** Secret de signature des jetons : `wrangler secret put JWT_SECRET`. */
