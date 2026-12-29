@@ -269,7 +269,7 @@ export function comparePeriod(from: string, to: string, mode: "previous" | "year
 
 /** Calcule le tableau de bord pour une période et des filtres. */
 export function buildReport(input: ReportInput, f: ReportFilters): Report {
-  const sit = invoiceSituations(input.invoices, input.payments, input.credits);
+  const sit = invoiceSituations(input.invoices, input.payments, input.credits, input.today);
   const invoices = new Map(input.invoices.map((i) => [i.id, i]));
   const g = granularityFor(f.from, f.to);
 
