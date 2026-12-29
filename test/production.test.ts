@@ -8,8 +8,9 @@ import { join } from "node:path";
 import { readFileSync } from "node:fs";
 import worker from "../src/worker/index.ts";
 import { createLocalD1 } from "../dev/d1-local.ts";
+import { createLocalR2 } from "../dev/r2-local.ts";
 
-const env = { DB: createLocalD1(":memory:", join(import.meta.dirname, "..", "migrations")), FILES: createLocalD1(":memory:"), JWT_SECRET: "test-secret-0123456789-0123456789-abc" };
+const env = { DB: createLocalD1(":memory:", join(import.meta.dirname, "..", "migrations")), FILES: createLocalR2(), JWT_SECRET: "test-secret-0123456789-0123456789-abc" };
 const req = (path: string, init: RequestInit = {}) => worker.fetch(new Request(`http://local${path}`, init), env);
 
 test("toutes les réponses du Worker portent les en-têtes de sécurité (succès, erreur, 404)", async () => {
