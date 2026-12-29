@@ -25,8 +25,8 @@ KEEP_DAYS="${GESTIA_EXPORT_KEEP_DAYS:-365}"
 # Bases de production (identifiants publics, déjà dans wrangler.jsonc).
 DATABASES=(
   "gestion-pme:a8ccf93a-4610-4b36-aab6-6cbddc4dfdbd"
-  "gestion-pme-fichiers:447cdfe8-ff18-432a-b2c2-bc0e91d7fccd"
 )
+# Les pièces jointes sont dans le stockage R2 gestia-fichiers, hors de ce script.
 
 log() { printf '%s %s\n' "$(date -u +%FT%TZ)" "$*" >&2; }
 
