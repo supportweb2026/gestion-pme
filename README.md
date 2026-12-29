@@ -39,7 +39,7 @@ Lot 4 — finition :
 - code PIN facultatif pour la copie locale,
   verrouillage après inactivité, déverrouillage hors ligne, « code oublié » = effacement local ;
 - justificatifs de dépenses (photo compressée ou PDF) : pris hors ligne, envoyés ensuite,
-  stockés dans une seconde base D1 gratuite (`gestion-pme-fichiers`), consultables partout ;
+  stockés sur Cloudflare R2 (`gestia-fichiers`), consultables partout ;
 - import CSV des clients et articles (export Excel), modèles téléchargeables, doublons ignorés.
 
 Lot 3 — projets et multi-devises :
@@ -135,9 +135,7 @@ Les abonnements sont encaissés hors ligne (virement, mobile money) puis enregis
 
 ## Limites connues
 
-- Justificatifs : 1,4 Mo maximum par fichier ; la base de fichiers gratuite fait 500 Mo
-  (environ 2 000 à 3 000 photos). Au-delà : ouvrir une autre base, ou activer R2 (10 Go gratuits,
-  carte bancaire demandée par Cloudflare à l'activation).
+- Justificatifs : 1,4 Mo maximum par fichier.
 
 - TVA calculée au régime des débits ; régime, taxes annexes et formulaire officiel à
   faire valider par le comptable. Pas encore d'amortissements ni de paie automatisés.
