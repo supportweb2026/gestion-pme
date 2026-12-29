@@ -9,7 +9,7 @@ Adresse : **https://gestia.ido.ga** — éditeur : IDO (Libreville).
 État : **v5** — plateforme multi-entreprises (SaaS) :
 
 - inscription libre « Créer mon entreprise » : 30 jours d'essai, données de chaque entreprise
-  isolées par le serveur (aucune requête ne lit hors de l'entreprise du jeton) ;
+  séparées ;
 - formules Essentiel (3 utilisateurs), Pro (15), Entreprise (illimité) ; quota d'utilisateurs appliqué ;
 - échéance dépassée : 7 jours de grâce, puis **consultation seule** (les saisies restent sur
   l'appareil et partent au renouvellement) ; suspension possible par l'éditeur ;
@@ -17,7 +17,7 @@ Adresse : **https://gestia.ido.ga** — éditeur : IDO (Libreville).
   `wrangler.jsonc`) : entreprises, échéances, paiements reçus (virement, mobile money…),
   prolongation d'essai, suspension, mot de passe provisoire, erreurs remontées par les appareils ;
 - comptes : changement de mot de passe, mot de passe provisoire imposé à la première connexion,
-  réinitialisation par l'administrateur, blocage 15 min après 8 échecs, 5 inscriptions par jour et par IP ;
+  réinitialisation par l'administrateur ;
 - export complet des données (JSON) par la direction ; stockage persistant demandé sur téléphone,
   bouton « Installer », coordonnées du support affichées (celles des réglages de l'éditeur).
 
@@ -32,14 +32,14 @@ Facturation finalisée (MVP) :
 - recette de bout en bout : `node test/e2e/facturation.mjs` (création, remise, numérotation, PDF relu,
   envoi, encaissements, relance, hors ligne).
 
-Lot 4 — finition et sécurité :
+Lot 4 — finition :
 
-- chaque appareil ne reçoit que les données de son rôle (filtrage par le serveur) ;
+- chaque appareil ne reçoit que les données de son rôle ;
   si le rôle change, la copie locale est rechargée ;
-- code PIN facultatif : copie locale chiffrée (AES-GCM, clé protégée par le PIN),
+- code PIN facultatif pour la copie locale,
   verrouillage après inactivité, déverrouillage hors ligne, « code oublié » = effacement local ;
 - justificatifs de dépenses (photo compressée ou PDF) : pris hors ligne, envoyés ensuite,
-  stockés dans une seconde base D1 gratuite (`gestion-pme-fichiers`), consultables partout ;
+  stockés sur Cloudflare R2 (`gestia-fichiers`), consultables partout ;
 - import CSV des clients et articles (export Excel), modèles téléchargeables, doublons ignorés.
 
 Lot 3 — projets et multi-devises :
@@ -122,13 +122,11 @@ La base D1 `gestion-pme` est déjà créée (identifiant dans `wrangler.jsonc`).
 1. Cloudflare → **Workers & Pages** → **Create** → **Import a repository** → `supportweb2026/gestion-pme`.
 2. Commande de build : `npm run build`
 3. Commande de déploiement : `npx wrangler d1 migrations apply gestion-pme --remote && npx wrangler deploy`
-4. **Settings → Variables and Secrets** : ajouter le secret `JWT_SECRET` (chaîne aléatoire d'au moins 32 caractères, obligatoire : sans lui, le serveur refuse les connexions).
+4. **Settings → Variables and Secrets** : ajouter le secret `JWT_SECRET` (chaîne aléatoire d'au moins 32 caractères, obligatoire).
 5. Chaque `git push` sur `main` redéploie automatiquement. Adresse : `https://gestion-pme.<compte>.workers.dev`.
 
 Exploitation (sauvegardes, restauration Time Travel, sonde `/api/health`, retour arrière,
-secrets) : voir [`docs/exploitation.md`](docs/exploitation.md). Les en-têtes de sécurité
-(CSP, HSTS, anti-cadre) sont posés par `src/web/public/_headers` pour l'application et par
-le Worker pour `/api`, `/oauth` et `/mcp`. `package-lock.json` fige les versions installées
+secrets) : voir [`docs/exploitation.md`](docs/exploitation.md). `package-lock.json` fige les versions installées
 par Workers Builds.
 
 Ouvrez l'adresse : « Créer mon entreprise » ouvre un espace en essai de 30 jours.
@@ -137,9 +135,7 @@ Les abonnements sont encaissés hors ligne (virement, mobile money) puis enregis
 
 ## Limites connues
 
-- Justificatifs : 1,4 Mo maximum par fichier ; la base de fichiers gratuite fait 500 Mo
-  (environ 2 000 à 3 000 photos). Au-delà : ouvrir une autre base, ou activer R2 (10 Go gratuits,
-  carte bancaire demandée par Cloudflare à l'activation).
+- Justificatifs : 1,4 Mo maximum par fichier.
 
 - TVA calculée au régime des débits ; régime, taxes annexes et formulaire officiel à
   faire valider par le comptable. Pas encore d'amortissements ni de paie automatisés.
@@ -156,7 +152,6 @@ Les abonnements sont encaissés hors ligne (virement, mobile money) puis enregis
   quand le nombre de clients grandit (passage au plan payant à 5 $/mois si besoin).
 - Un numéro pris par une validation refusée (document validé ailleurs entre-temps)
   n'est pas encore tracé comme annulé dans le journal.
-- PBKDF2 à 50 000 itérations pour rester sous la limite de calcul du plan gratuit.
 
 ## Structure
 

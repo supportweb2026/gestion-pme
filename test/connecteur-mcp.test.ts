@@ -4,11 +4,12 @@ import { join } from "node:path";
 import { createHash } from "node:crypto";
 import worker from "../src/worker/index.ts";
 import { createLocalD1 } from "../dev/d1-local.ts";
+import { createLocalR2 } from "../dev/r2-local.ts";
 import { HlcClock } from "../src/shared/hlc.ts";
 import { pkceMatches, validRedirectUri } from "../src/worker/oauth.ts";
 import type { Change } from "../src/shared/sync.ts";
 
-const env = { DB: createLocalD1(":memory:", join(import.meta.dirname, "..", "migrations")), FILES: createLocalD1(":memory:"), JWT_SECRET: "test-secret-0123456789-0123456789-mcp" };
+const env = { DB: createLocalD1(":memory:", join(import.meta.dirname, "..", "migrations")), FILES: createLocalR2(), JWT_SECRET: "test-secret-0123456789-0123456789-mcp" };
 const BASE = "http://gestia.test";
 const REDIRECT = "https://claude.ai/api/mcp/auth_callback";
 

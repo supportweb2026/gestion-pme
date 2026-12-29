@@ -7,13 +7,14 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import worker from "../src/worker/index.ts";
 import { createLocalD1 } from "../dev/d1-local.ts";
+import { createLocalR2 } from "../dev/r2-local.ts";
 import { HlcClock } from "../src/shared/hlc.ts";
 import { extendPaidUntil, subscriptionInfo } from "../src/shared/plans.ts";
 import type { Change, SyncResponse } from "../src/shared/sync.ts";
 
 const env: Record<string, any> = {
   DB: createLocalD1(":memory:", join(import.meta.dirname, "..", "migrations")),
-  FILES: createLocalD1(":memory:"),
+  FILES: createLocalR2(),
   JWT_SECRET: "platform-test-secret-0123456789-0123456789",
 };
 
