@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Export hebdomadaire des bases D1 de Gestia, hors Cloudflare (voir docs/exploitation.md, section 1).
 #
-# À lancer sur une machine d'IDO (par exemple le serveur SNEC Cloud), par cron, une fois
+# À lancer sur une machine d'IDO (par exemple le VPS Hostinger), par cron, une fois
 # par semaine, la nuit : l'export bloque brièvement les écritures pendant qu'il tourne.
 #
 # Rien de secret dans ce fichier. Le jeton se lit dans un fichier réservé à root :
