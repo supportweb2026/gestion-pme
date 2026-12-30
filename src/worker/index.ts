@@ -3,6 +3,7 @@
  * servi gratuitement par les « static assets » configurés dans wrangler.jsonc.
  */
 import type { D1PreparedStatement, Env } from "./d1.ts";
+import { checkCandidates, DAILY_AI_REQUESTS, DRAFT_SCHEMA, MAX_HISTORY, MAX_MESSAGE, QUOTE_ROLES, sanitizeDraft, systemPrompt, wireToDraft } from "../shared/quoteAssistant.ts";
 import { hashPassword, signToken, verifyPassword, verifyToken, type Session } from "./auth.ts";
 import {
   applyChange, canRead, checkChange, checkPermission, DATA_EPOCH, MAX_PULL, MAX_PUSH,
@@ -1099,6 +1100,53 @@ async function handlePublicPortal(req: Request, env: Env, path: string) {
   return json({ company: view.company, client: view.client, ...buildPortal({ companyId: link.companyId, quotes, invoices, payments, credits, today: today() }) });
 }
 
+/** Modèle de l'assistant devis (sortie JSON contrainte par schéma). */
+export const ASSISTANT_MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
+
+/**
+ * Assistant devis : transforme la demande de l'agent en brouillon de devis. Rien n'est
+ * écrit en base hors le compteur du jour ; le brouillon revient à l'appareil, l'agent le vérifie.
+ */
+async function handleQuoteAssistant(req: Request, env: Env, s: Session): Promise<Response> {
+  if (!QUOTE_ROLES.includes(s.role)) throw new HttpError(403, "votre rôle ne fait pas de devis");
+  if (!env.AI) throw new HttpError(503, "assistant indisponible");
+  const body = await readJson<Record<string, unknown>>(req);
+  const message = typeof body.message === "string" ? body.message.trim() : "";
+  if (!message || message.length > MAX_MESSAGE) throw new HttpError(400, "message vide ou trop long");
+  const cand = checkCandidates(body.candidates);
+  if (typeof cand === "string") throw new HttpError(400, cand);
+  const previous = wireToDraft(body.draft, cand);
+  const history = (Array.isArray(body.history) ? body.history : [])
+    .filter((h): h is string => typeof h === "string").slice(-MAX_HISTORY).map((h) => h.slice(0, MAX_MESSAGE));
+
+  // Plafond du jour par entreprise, compté avant l'appel.
+  const day = today();
+  const used = await env.DB.prepare(
+    `INSERT INTO ai_usage (company_id, day, requests) VALUES (?, ?, 1)
+     ON CONFLICT(company_id, day) DO UPDATE SET requests = requests + 1 RETURNING requests`,
+  ).bind(s.cid, day).first<{ requests: number }>();
+  if ((used?.requests ?? 0) > DAILY_AI_REQUESTS) throw new HttpError(429, "plafond du jour atteint pour l'assistant : continuez à la main");
+
+  let raw: unknown;
+  try {
+    const out = await env.AI.run(ASSISTANT_MODEL, {
+      messages: [
+        { role: "system", content: systemPrompt(cand, previous) },
+        ...history.map((h) => ({ role: "user", content: h })),
+        { role: "user", content: message },
+      ],
+      response_format: { type: "json_schema", json_schema: DRAFT_SCHEMA },
+      max_tokens: 900,
+      temperature: 0.1,
+    }) as { response?: unknown };
+    raw = typeof out?.response === "string" ? JSON.parse(out.response) : out?.response;
+  } catch (e) {
+    console.error("assistant devis", e instanceof Error ? e.message : e);
+    throw new HttpError(502, "l'assistant n'a pas répondu : réessayez ou continuez à la main");
+  }
+  return json({ draft: sanitizeDraft(raw, cand) });
+}
+
 async function route(req: Request, env: Env): Promise<Response> {
   const url = new URL(req.url);
   const p = url.pathname;
@@ -1144,6 +1192,7 @@ async function route(req: Request, env: Env): Promise<Response> {
   if (p === "/api/keys" || p.startsWith("/api/keys/")) return handleApiKeys(req, env, session, p.slice("/api/keys".length).replace(/^\//, ""));
   if (p.startsWith("/api/platform/")) return handlePlatform(req, env, session, p.slice("/api/platform/".length));
   if (p.startsWith("/api/files/")) return handleFile(req, env, session, p.slice("/api/files/".length));
+  if (p === "/api/assistant/devis" && m === "POST") return handleQuoteAssistant(req, env, session);
   throw new HttpError(404, "route inconnue");
 }
 
