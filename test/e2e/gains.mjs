@@ -161,7 +161,7 @@ try {
   step("Répartition par produit, puis clic = filtre ; moyens de paiement");
   await page.getByRole("tab", { name: "Produits et services" }).click();
   await page.getByRole("row", { name: /Ciment 50 kg.*100 000 FCFA.*50 %.*40 000 FCFA \(40 %\).*10/ }).waitFor();
-  await page.getByRole("button", { name: "Conseil (jour)" }).click();
+  await page.getByRole("button", { name: "Conseil (jour)", exact: true }).click();
   await expectKpi("kpi-ca", "100 000");
   await page.getByRole("button", { name: "Tout effacer" }).click();
   await page.getByRole("tab", { name: "Moyens de paiement" }).click();
