@@ -8,6 +8,7 @@ import { PLANS } from "../../shared/plans.ts";
 import { DEFAULT_PAYMENT_DAYS } from "../../shared/invoice.ts";
 import { CURRENCIES, rateFor } from "../../shared/currency.ts";
 import { DEFAULT_REMINDER_STEPS, reminderSettings, stepLabel } from "../../shared/reminders.ts";
+import { checkTaxItem, SUGGESTED_TAX_CALENDAR, taxCalendar, type TaxItem } from "../../shared/dashboard.ts";
 import { DEFAULT_VAT_RATES, fiscalSettings, type WithholdingPreset } from "../../shared/taxes.ts";
 import { DOC_COLORS, docColor, softOf, tooLight } from "../../shared/branding.ts";
 import qrcode from "qrcode-generator";
@@ -76,7 +77,8 @@ export function Settings() {
   const s = useSettings();
   const role = session.user.role;
   const company = can.manageCompany(role);
-  const allowed = SETTINGS_TABS.filter((t) => t.key === "account" || (t.key === "team" ? can.manageUsers(role) : company));
+  // Le comptable règle le calendrier fiscal (rubrique Fiscalité), pas le reste.
+  const allowed = SETTINGS_TABS.filter((t) => t.key === "account" || (t.key === "team" ? can.manageUsers(role) : company || (t.key === "tax" && can.keepBooks(role))));
   const [picked, setPicked] = useState<SettingsTab>(() => {
     try { return (localStorage.getItem("gestia:reglages-onglet") as SettingsTab | null) ?? "account"; } catch { return "account"; }
   });
@@ -108,7 +110,7 @@ export function Settings() {
         {tab === "account" && <><MyAccount /><DeviceSecurity /><Connections /></>}
         {tab === "company" && <><CompanySettings /><TargetCard /><SubscriptionCard /></>}
         {tab === "documents" && <><DocumentLookCard /><RemindersCard /></>}
-        {tab === "tax" && <><FiscalSettingsCard /><CurrencySettings /></>}
+        {tab === "tax" && <>{company && <><FiscalSettingsCard /><CurrencySettings /></>}<TaxCalendarCard /></>}
         {tab === "team" && <Users />}
         {tab === "data" && <><DataExport /><ImportHistory />{role === "admin" && <ApiKeys />}</>}
       </div>
@@ -340,7 +342,7 @@ function DataExport() {
         <h3>Sauvegarde des données</h3>
         <button onClick={download} disabled={busy}>{busy ? "Préparation…" : "Exporter toutes les données"}</button>
       </div>
-      <p className="muted small">Fichier JSON contenant clients, articles, documents, paiements, dépenses, projets et réglages de l'entreprise (sans mots de passe ni justificatifs). Vos données vous appartiennent : conservez une copie régulièrement.</p>
+      <p className="muted small">Fichier JSON contenant clients, produits, documents, paiements, dépenses, projets et réglages de l'entreprise (sans mots de passe ni justificatifs). Vos données vous appartiennent : conservez une copie régulièrement.</p>
       {error && <p className="error">{error}</p>}
     </div>
   );
@@ -935,6 +937,72 @@ function DocumentLookCard() {
 }
 
 /** Objectif mensuel de chiffre d'affaires HT : suivi en haut du tableau de bord. */
+const MONTHS = ["janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre", "novembre", "décembre"];
+
+/**
+ * Calendrier fiscal de l'entreprise : alimente « Échéances fiscales à 30 jours » du tableau
+ * de bord Direction. Le calendrier type est une proposition, à confirmer par le comptable.
+ */
+function TaxCalendarCard() {
+  const { db } = useApp();
+  const s = useSettings();
+  const stored = taxCalendar(s);
+  const [rows, setRows] = useState<{ label: string; day: string; month: string }[] | null>(null);
+  const [error, setError] = useState("");
+  const [saved, setSaved] = useState(false);
+  const toRow = (t: TaxItem) => ({ label: t.label, day: String(t.day), month: t.month ? String(t.month) : "" });
+  const list = rows ?? stored.map(toRow);
+  const edit = (next: typeof list) => { setRows(next); setSaved(false); setError(""); };
+  async function save(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const out: TaxItem[] = [];
+    for (const [i, r] of list.entries()) {
+      if (!r.label.trim() && !r.day) continue;
+      const it = checkTaxItem({ label: r.label, day: Number(r.day), month: r.month ? Number(r.month) : undefined });
+      if (typeof it === "string") return setError(`Ligne ${i + 1} : ${it}.`);
+      out.push(it);
+    }
+    await db.write("settings", "company", { tax_calendar: out });
+    setRows(null);
+    setSaved(true);
+    setTimeout(() => setSaved(false), 2500);
+  }
+  const suggest = () => {
+    const have = new Set(list.map((r) => r.label.trim().toLowerCase()));
+    edit([...list, ...SUGGESTED_TAX_CALENDAR.filter((t) => !have.has(t.label.toLowerCase())).map(toRow)]);
+  };
+  return (
+    <form className="card section-card" onSubmit={save} aria-label="Calendrier fiscal">
+      <h3>Calendrier fiscal</h3>
+      <p className="muted small">Déclarations et paiements à ne pas manquer. Les échéances des 30 prochains jours s'affichent sur le tableau de bord de la direction. Faites valider ce calendrier par votre comptable.</p>
+      {list.length === 0 ? <p className="muted">Aucune échéance pour l'instant.</p> : (
+        <div className="tax-cal">
+          {list.map((r, i) => (
+            <div className="tax-cal-row" key={i}>
+              <label>Échéance<input value={r.label} maxLength={100} onChange={(e) => edit(list.map((x, j) => (j === i ? { ...x, label: e.target.value } : x)))} /></label>
+              <label>Jour<input type="number" min="1" max="31" value={r.day} onChange={(e) => edit(list.map((x, j) => (j === i ? { ...x, day: e.target.value } : x)))} /></label>
+              <label>Mois
+                <select value={r.month} onChange={(e) => edit(list.map((x, j) => (j === i ? { ...x, month: e.target.value } : x)))}>
+                  <option value="">Chaque mois</option>
+                  {MONTHS.map((m, k) => <option key={m} value={String(k + 1)}>{m.charAt(0).toUpperCase() + m.slice(1)}</option>)}
+                </select>
+              </label>
+              <button type="button" className="icon" aria-label={`Retirer « ${r.label || "échéance"} »`} title="Retirer" onClick={() => edit(list.filter((_, j) => j !== i))}>×</button>
+            </div>
+          ))}
+        </div>
+      )}
+      {error && <p className="danger-text" role="alert">{error}</p>}
+      <div className="form-actions">
+        <button type="button" onClick={() => edit([...list, { label: "", day: "", month: "" }])}>Ajouter une échéance</button>
+        <button type="button" onClick={suggest} title="TVA, retenues sur salaires, impôt sur les sociétés, déclaration des salaires, contribution foncière">Proposer le calendrier type (Gabon)</button>
+        {saved && <span className="ok-text">Enregistré</span>}
+        <button className="primary">Enregistrer</button>
+      </div>
+    </form>
+  );
+}
+
 function TargetCard() {
   const { db } = useApp();
   const s = useSettings();

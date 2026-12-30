@@ -25,6 +25,8 @@
   "r2_buckets": [
     { "binding": "FILES", "bucket_name": "gestia-fichiers" }
   ],
+  // Assistant devis : modèle de langue appelé par le Worker (sortie JSON contrôlée).
+  "ai": { "binding": "AI" },
   // Entreprise éditrice (IDO) : ses administrateurs gèrent la plateforme Gestia.
   "vars": { "PLATFORM_COMPANY": "a6de1303-7072-48ba-8dac-c259e192f4dd" },
   "observability": { "enabled": true }

@@ -3,7 +3,9 @@
  * Un document numéroté (devis envoyé, facture ou avoir validé) est figé ;
  * la suite se fait par actions : accepter, convertir, encaisser, créer un avoir.
  */
-import { useEffect, useMemo, useState } from "react";
+import { agreedDiscount, switchClientDiscount } from "../../shared/catalog.ts";
+import { agentName } from "../../shared/sales.ts";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { can, formatDate, normalize, tabsFor, text, today, useApp, useSettings, useTable, type Tab } from "../context.ts";
 import { ImportHistory } from "../ImportHistory.tsx";
 import { Pager, readPageSize } from "../Pager.tsx";
@@ -29,6 +31,7 @@ import { QuoteProjectBanner } from "./projects/QuoteProjectBanner.tsx";
 import { useValidateOnOpen } from "../projectInvoices.ts";
 import { canShareFiles, downloadFile, makePdfFile, shareFile } from "../pdfActions.ts";
 import { useStock } from "../stock.ts";
+import { QuoteAssistant } from "./QuoteAssistant.tsx";
 import { defaultNote } from "../../shared/branding.ts";
 import { qtyFr } from "../../shared/stock.ts";
 import {
@@ -177,6 +180,8 @@ let NEW_DOC_CLIENT = "";
 export function presetNewDoc(clientId: string) {
   NEW_DOC_CLIENT = clientId;
 }
+/** Lignes et objet préparés par l'assistant devis pour le prochain nouveau devis. */
+let NEW_DOC_PREFILL: { lines: InvoiceLine[]; subject: string } | null = null;
 
 export function Documents({ view, open, setOpen }: { view: DocView; open: string | null; setOpen: (id: string | null) => void }) {
   const v = VIEWS[view];
@@ -184,6 +189,7 @@ export function Documents({ view, open, setOpen }: { view: DocView; open: string
   const { go, session } = useApp();
   // Reprise d'historique d'un autre logiciel : ouverte depuis la liste, pour la direction.
   const [importing, setImporting] = useState(false);
+  const [assistant, setAssistant] = useState(false);
   const all = useTable(kind);
   const docs = useMemo(() => all.filter((d) => (v.types ? v.types.includes(quoteTypeOf(d.data)) : true) && (v.match ? v.match(d) : true)), [all, v]);
   const clients = useTable("clients");
@@ -278,6 +284,12 @@ export function Documents({ view, open, setOpen }: { view: DocView; open: string
   const newLabel = v.origin ? null : newType ? QUOTE_TYPES[newType].newLabel : cfg.newLabel;
   const otherTypes = (v.types ?? []).slice(1);
   const startNew = (t: QuoteType | null = newType) => { NEW_DOC_TYPE = t; setOpen("new"); };
+  const fromAssistant = (p: { clientId: string; lines: InvoiceLine[]; subject: string }) => {
+    NEW_DOC_CLIENT = p.clientId;
+    NEW_DOC_PREFILL = { lines: p.lines, subject: p.subject };
+    setAssistant(false);
+    startNew("quote");
+  };
   const typesPresent = kind === "quotes" ? (Object.keys(QUOTE_TYPES) as QuoteType[]).filter((t) => index.some((r) => r.type === t)) : [];
   const narrowed = Boolean(q || list.period !== "all" || list.client || list.type || shownFilter !== "all");
   const noClient = clients.length === 0;
@@ -310,12 +322,14 @@ export function Documents({ view, open, setOpen }: { view: DocView; open: string
               </button>
             )}
             {otherTypes.map((t) => <button key={t} onClick={() => startNew(t)} disabled={noClient}>{QUOTE_TYPES[t].newLabel}</button>)}
+            {view === "quotes" && <button onClick={() => setAssistant(true)} disabled={noClient}>Faire un devis avec l'assistant</button>}
             <button className="primary" onClick={() => startNew()} disabled={noClient} aria-describedby={noClient ? "need-client" : undefined}>
               {newLabel}
             </button>
           </div>
         )}
       </div>
+      {assistant && <QuoteAssistant onOpen={fromAssistant} onClose={() => setAssistant(false)} />}
       <SalesFlow current={view as Tab} />
       {v.origin && docs.length > 0 && <p className="view-hint">{v.origin.text}</p>}
       {importing && <ImportHistory />}
@@ -470,7 +484,12 @@ function DocEditor({ kind, record, clients, backLabel, onClose, onOpen }: {
   });
   const [date, setDate] = useState(text(record?.data.date) || today());
   const [dueDate, setDueDate] = useState(text(record?.data.due_date ?? record?.data.valid_until) || addDays(today(), paymentDays));
-  const [lines, setLines] = useState<InvoiceLine[]>(() => (record ? linesOf(record) : [emptyLine()]).map((l) => ({ ...l })));
+  const [prefill] = useState(() => {
+    const p = record ? null : NEW_DOC_PREFILL;
+    NEW_DOC_PREFILL = null;
+    return p;
+  });
+  const [lines, setLines] = useState<InvoiceLine[]>(() => (record ? linesOf(record) : prefill?.lines.length ? prefill.lines : [emptyLine()]).map((l) => ({ ...l })));
   const [notes, setNotes] = useState(text(record?.data.notes) || (record ? "" : defaultNote(settings, kind)));
   // Note par défaut (Réglages, Apparence) : reprise dès que les réglages sont chargés.
   const presetNote = record ? "" : defaultNote(settings, kind);
@@ -479,7 +498,7 @@ function DocEditor({ kind, record, clients, backLabel, onClose, onOpen }: {
   }, [presetNote]);
   // Références imprimées en tête du document.
   const refs = docRefs(record?.data);
-  const [subject, setSubject] = useState(refs.subject);
+  const [subject, setSubject] = useState(refs.subject || prefill?.subject || "");
   const [clientRef, setClientRef] = useState(refs.clientRef);
   const [paymentTerms, setPaymentTerms] = useState(refs.paymentTerms);
   const [showDetail, setShowDetail] = useState(false);
@@ -516,6 +535,35 @@ function DocEditor({ kind, record, clients, backLabel, onClose, onOpen }: {
     setRate(rateFor(code, settings.rates as Record<string, number> | undefined));
   };
   const client = clients.find((c) => c.id === clientId) ?? null;
+  // Remise convenue avec le client : appliquée d'office aux lignes des devis et factures (pas aux avoirs ni aux bons sans prix).
+  const withAgreed = kind !== "credit_notes" && !isDelivery;
+  const clientDiscount = withAgreed ? agreedDiscount(client) : 0;
+  const changeClient = (next: string) => setClientId(next);
+  // Attribution commerciale : l'agent noté sur le document, sinon le chef de marque du client.
+  // La direction commerciale peut l'attribuer à un autre agent, même après validation.
+  const agents = useTable("agents");
+  const lead = can.leadSales(session.user.role);
+  const attributable = kind === "quotes" || kind === "invoices" || kind === "credit_notes";
+  const clientAgent = text(client?.data.agent_id);
+  const [agentChoice, setAgentChoice] = useState(() => text(record?.data.agent_id));
+  const clientChanged = !!record && clientId !== text(record.data.client_id);
+  const desiredAgent = lead && agentChoice ? agentChoice : !record || clientChanged ? clientAgent : text(record.data.agent_id);
+  /** Agent repris par un document tiré de celui-ci (facture d'un devis, avoir d'une facture…). */
+  const inheritedAgent = text(record?.data.agent_id) || clientAgent;
+  async function reassign(next: string) {
+    setAgentChoice(next);
+    if (numbered && record) await db.write(kind, record.id, { agent_id: next || clientAgent });
+  }
+  // Dernière remise convenue reportée sur les lignes (null : pas encore connue, fiches en cours de chargement).
+  const appliedDiscount = useRef<number | null>(null);
+  useEffect(() => {
+    if (!withAgreed || !client) return;
+    const before = appliedDiscount.current;
+    appliedDiscount.current = clientDiscount;
+    // Un brouillon rouvert garde ses lignes ; un nouveau document reçoit la remise dès que le client est connu.
+    if (before === null && record) return;
+    if (editable) setLines((ls) => switchClientDiscount(ls, before ?? 0, clientDiscount));
+  }, [clientId, clientDiscount, !!client]);
   const situation: Situation | undefined = kind === "invoices" && record ? situations.get(record.id) : undefined;
   const sourceInvoice = kind === "credit_notes" ? invoices.find((i) => i.id === record?.data.invoice_id) : undefined;
   // Taxes : figées sur un document émis ; un brouillon suit les réglages du moment,
@@ -550,6 +598,8 @@ function DocEditor({ kind, record, clients, backLabel, onClose, onOpen }: {
       unit: text(a.data.unit) || undefined,
       // La description de l'article devient le détail de la ligne, sans écraser un détail déjà saisi.
       ...(text(a.data.description) && !lines[i]?.description ? { description: text(a.data.description) } : {}),
+      // Remise convenue du client, sauf si la ligne a déjà sa propre remise.
+      ...(clientDiscount > 0 && !lines[i]?.discount ? { discount: clientDiscount } : {}),
       // Prix d'achat du moment, figé sur la ligne pour la marge (converti dans la devise du document).
       cost: a.data.cost === undefined || a.data.cost === null || a.data.cost === ""
         ? undefined
@@ -572,6 +622,7 @@ function DocEditor({ kind, record, clients, backLabel, onClose, onOpen }: {
       p.doc_type = docType;
     }
     if (!record) Object.assign(p, { status: "draft", created_by: session.user.id, created_by_name: session.user.name });
+    if (attributable && kind !== "credit_notes" && desiredAgent !== text(record?.data.agent_id)) p.agent_id = desiredAgent;
     return p;
   }
 
@@ -672,6 +723,7 @@ function DocEditor({ kind, record, clients, backLabel, onClose, onOpen }: {
       currency: currencyOf(record),
       rate: rateOf(record),
       project_id: text(record!.data.project_id),
+      agent_id: inheritedAgent,
       quote_id: id,
       quote_number: record!.data.number,
       created_by: session.user.id,
@@ -699,6 +751,7 @@ function DocEditor({ kind, record, clients, backLabel, onClose, onOpen }: {
       currency: currencyOf(record),
       rate: rateOf(record),
       project_id: text(record!.data.project_id),
+      agent_id: inheritedAgent,
       quote_id: id,
       quote_number: record!.data.number,
       created_by: session.user.id,
@@ -728,6 +781,7 @@ function DocEditor({ kind, record, clients, backLabel, onClose, onOpen }: {
       currency: currencyOf(record),
       rate: rateOf(record),
       project_id: text(record!.data.project_id),
+      agent_id: inheritedAgent,
       quote_id: id,
       quote_number: record!.data.number,
       created_by: session.user.id,
@@ -752,6 +806,7 @@ function DocEditor({ kind, record, clients, backLabel, onClose, onOpen }: {
       currency: currencyOf(record),
       rate: rateOf(record),
       project_id: text(record!.data.project_id),
+      agent_id: inheritedAgent,
       source_id: id,
       source_number: record!.data.number,
       subject: refs.subject, client_ref: refs.clientRef,
@@ -774,6 +829,7 @@ function DocEditor({ kind, record, clients, backLabel, onClose, onOpen }: {
       currency: currencyOf(record),
       rate: rateOf(record),
       project_id: text(record!.data.project_id),
+      agent_id: inheritedAgent,
       invoice_id: id,
       invoice_number: record!.data.number,
       subject: refs.subject, client_ref: refs.clientRef,
@@ -798,6 +854,7 @@ function DocEditor({ kind, record, clients, backLabel, onClose, onOpen }: {
       currency,
       rate: currency === "XAF" ? 1 : rate,
       project_id: projectId,
+      agent_id: clientAgent,
       withholding_rate: withholdingRate,
       withholding_label: withholdingRate ? withholding.label : "",
       created_by: session.user.id,
@@ -931,6 +988,14 @@ function DocEditor({ kind, record, clients, backLabel, onClose, onOpen }: {
                 {showDue && <div><dt>{dueLabel}</dt><dd>{dueDate ? formatDate(dueDate) : "—"}</dd></div>}
                 {!isDelivery && <div><dt>Devise</dt><dd>{currency === "XAF" ? "Franc CFA (XAF)" : `${currency} · 1 ${currency} = ${rate} FCFA`}</dd></div>}
                 {project && <div><dt>Projet</dt><dd>{text(project.data.name)}</dd></div>}
+                {attributable && agents.length > 0 && (lead || desiredAgent) && (
+                  <div><dt>Vente attribuée à</dt><dd>{lead ? (
+                    <select className="inline-select" aria-label="Vente attribuée à" value={agentChoice} onChange={(e) => reassign(e.target.value)}>
+                      <option value="">{clientAgent ? `Chef de marque : ${agentName(agents.find((a) => a.id === clientAgent))}` : "Aucun agent"}</option>
+                      {agents.filter((a) => a.id !== clientAgent && (a.data.active !== false || a.id === agentChoice)).map((a) => <option key={a.id} value={a.id}>{agentName(a)}</option>)}
+                    </select>
+                  ) : agentName(agents.find((a) => a.id === desiredAgent)) || "Chef de marque du client"}</dd></div>
+                )}
                 {refs.subject && <div className="fact-wide" data-testid="doc-subject"><dt>Objet</dt><dd>{refs.subject}</dd></div>}
                 {refs.clientRef && <div className="fact-wide" data-testid="doc-client-ref"><dt>Référence de commande</dt><dd className="pre-line">{refs.clientRef}</dd></div>}
                 {refs.paymentTerms && <div className="fact-wide" data-testid="doc-terms"><dt>Conditions de règlement</dt><dd>{refs.paymentTerms}</dd></div>}
@@ -1167,10 +1232,22 @@ function DocEditor({ kind, record, clients, backLabel, onClose, onOpen }: {
         <div className="doc-fields">
           <label>
             Client
-            <select value={clientId} onChange={(e) => setClientId(e.target.value)} disabled={kind === "credit_notes"}>
+            <select aria-label="Client" value={clientId} onChange={(e) => changeClient(e.target.value)} disabled={kind === "credit_notes"}>
               {clients.map((c) => <option key={c.id} value={c.id}>{text(c.data.name)}</option>)}
             </select>
+            {editable && withAgreed && clientDiscount > 0 && <small className="hint" data-testid="agreed-discount">Remise convenue de {clientDiscount.toLocaleString("fr-FR")} % appliquée aux lignes</small>}
           </label>
+          {attributable && agents.length > 0 && (lead ? (
+            <label>
+              Vente attribuée à
+              <select aria-label="Vente attribuée à" value={agentChoice} onChange={(e) => reassign(e.target.value)}>
+                <option value="">{clientAgent ? `Chef de marque : ${agentName(agents.find((a) => a.id === clientAgent))}` : "Aucun agent"}</option>
+                {agents.filter((a) => a.id !== clientAgent && (a.data.active !== false || a.id === agentChoice)).map((a) => <option key={a.id} value={a.id}>{agentName(a)}</option>)}
+              </select>
+            </label>
+          ) : desiredAgent ? (
+            <div className="field-static"><span className="field-label">Vente attribuée à</span><span>{agentName(agents.find((a) => a.id === desiredAgent)) || "Chef de marque du client"}</span></div>
+          ) : null)}
           <label>Date<input type="date" value={date} onChange={(e) => setDate(e.target.value)} /></label>
           {showDue && (
             <label>
@@ -1259,7 +1336,7 @@ function DocEditor({ kind, record, clients, backLabel, onClose, onOpen }: {
               ) : (
                 <tr key={i}>
                   <td>
-                    <input aria-label="Désignation" list="articles-list" placeholder="Article du catalogue ou désignation libre" value={l.label} onChange={(e) => pickArticle(i, e.target.value)} />
+                    <input aria-label="Désignation" list="articles-list" placeholder="Produit du catalogue ou désignation libre" value={l.label} onChange={(e) => pickArticle(i, e.target.value)} />
                     {l.description !== undefined
                       ? <textarea className="line-desc" autoFocus={l.description === ""} aria-label="Détail de la ligne" rows={Math.min(8, Math.max(2, l.description.split("\n").length))} placeholder="Détail affiché sous la désignation" value={l.description} onChange={(e) => update(i, { description: e.target.value })} onBlur={() => l.description === "" && update(i, { description: undefined })} />
                       : <button type="button" className="link small add-detail" onClick={() => update(i, { description: "" })}>+ Détail</button>}
@@ -1284,7 +1361,7 @@ function DocEditor({ kind, record, clients, backLabel, onClose, onOpen }: {
           </table>
         </div>
         <div className="line-tools">
-          <button className="ghost add-line" onClick={() => setLines((ls) => [...ls, emptyLine()])}>+ Ajouter une ligne</button>
+          <button className="ghost add-line" onClick={() => setLines((ls) => [...ls, { ...emptyLine(), ...(clientDiscount ? { discount: clientDiscount } : {}) }])}>+ Ajouter une ligne</button>
           <button className="ghost add-line" onClick={() => setLines((ls) => {
             const title = { label: "", qty: 0, unitPrice: 0, vatRate: 0, section: true };
             const last = ls[ls.length - 1];

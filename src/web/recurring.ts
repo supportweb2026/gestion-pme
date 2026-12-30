@@ -13,7 +13,7 @@ import { daysBetween, dueOccurrences, occurrenceId, recurrenceOf } from "../shar
 import type { Fields, SyncRecord } from "../shared/sync.ts";
 
 /** Rôles qui créent des factures (les autres ne déclenchent rien). */
-const INVOICING_ROLES = ["admin", "director", "accountant", "sales", "project_manager"];
+const INVOICING_ROLES = ["admin", "director", "accountant", "sales_manager", "sales", "project_manager"];
 
 const str = (v: unknown) => (v === undefined || v === null ? "" : String(v));
 
