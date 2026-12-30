@@ -995,7 +995,7 @@ function TaxCalendarCard() {
       {error && <p className="danger-text" role="alert">{error}</p>}
       <div className="form-actions">
         <button type="button" onClick={() => edit([...list, { label: "", day: "", month: "" }])}>Ajouter une échéance</button>
-        <button type="button" onClick={suggest} title="Retenues sur salaires, impôt sur les sociétés, déclaration des salaires, contribution foncière">Proposer le calendrier type (Gabon)</button>
+        <button type="button" onClick={suggest} title="TVA, retenues sur salaires, impôt sur les sociétés, déclaration des salaires, contribution foncière">Proposer le calendrier type (Gabon)</button>
         {saved && <span className="ok-text">Enregistré</span>}
         <button className="primary">Enregistrer</button>
       </div>

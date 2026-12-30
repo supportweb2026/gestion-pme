@@ -187,10 +187,11 @@ export interface TaxItem { label: string; day: number; month?: number }
 
 /**
  * Calendrier type proposé (Gabon, à confirmer par le comptable). Sources : résumés
- * fiscaux PwC, revus en août 2026. La TVA n'y figure pas : sa date dépend du centre
- * des impôts, à ajouter par l'entreprise.
+ * fiscaux PwC, revus en août 2026 ; la date de la TVA (le 20) vient de la réunion de
+ * cahier des charges et reste à confirmer.
  */
 export const SUGGESTED_TAX_CALENDAR: TaxItem[] = [
+  { label: "TVA du mois précédent (date à confirmer par le comptable)", day: 20 },
   { label: "Retenues sur salaires (IRPP, TCS) du mois précédent", day: 15 },
   { label: "Impôt sur les sociétés : 1er acompte", day: 30, month: 11 },
   { label: "Impôt sur les sociétés : 2e acompte", day: 30, month: 1 },
