@@ -1,5 +1,5 @@
 /**
- * Import et export de clients ou d'articles, au format des tableurs : CSV ou Excel (.xlsx).
+ * Import et export de clients ou de produits, au format des tableurs : CSV ou Excel (.xlsx).
  * Les colonnes sont reconnues par leur intitulé, quel que soit le logiciel d'origine, et
  * la correspondance reste modifiable avant d'importer. Ce qui existe déjà est complété,
  * jamais écrasé.
@@ -24,7 +24,7 @@ export function ImportCsv({ kind }: { kind: "clients" | "articles" }) {
   const existing = useTable(kind);
   const fields = kind === "clients" ? CLIENT_FIELDS : ARTICLE_FIELDS;
   const nameField = kind === "clients" ? "name" : "label";
-  const many = kind === "clients" ? "client(s)" : "article(s)";
+  const many = kind === "clients" ? "client(s)" : "produit(s)";
   const [rows, setRows] = useState<string[][] | null>(null);
   const [map, setMap] = useState<Record<string, number>>({});
   const [error, setError] = useState<string | null>(null);

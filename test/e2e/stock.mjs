@@ -75,8 +75,8 @@ try {
   await page.getByRole("button", { name: "Nouveau client" }).click();
   await page.getByLabel("Raison sociale").fill("SOBRAGA");
   await page.getByRole("button", { name: "Enregistrer" }).click();
-  await nav("Articles");
-  await page.getByRole("button", { name: "Nouvel article" }).click();
+  await nav("Produits");
+  await page.getByRole("button", { name: "Nouveau produit" }).click();
   await page.getByLabel("Désignation").fill("Routeur Wi-Fi");
   await page.getByLabel("Type").selectOption("product");
   await page.getByLabel("Prix unitaire HT (FCFA)").fill("50000");
@@ -100,7 +100,7 @@ try {
   await page.getByLabel("Quantité").fill("4");
   await page.getByRole("button", { name: "Valider la facture" }).click();
   await heading(`Facture FA-${YEAR}-00001`);
-  await nav("Articles");
+  await nav("Produits");
   await stockCell().getByText("6").waitFor();
 
   step("Réception fournisseur : +5 à 36 000 FCFA, coût moyen recalculé");
@@ -128,7 +128,7 @@ try {
   await page.getByLabel("Quantité").fill("9");
   await page.getByRole("button", { name: "Valider la facture" }).click();
   await heading(`Facture FA-${YEAR}-00002`);
-  await nav("Articles");
+  await nav("Produits");
   await stockCell().getByText("Stock bas").waitFor();
   await page.getByRole("button", { name: /^Stock bas/ }).click();
   assert.equal(await page.locator("tbody tr").count(), 1);

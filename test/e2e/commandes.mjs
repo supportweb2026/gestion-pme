@@ -70,8 +70,8 @@ try {
   await page.getByLabel("Mot de passe", { exact: true }).fill("motdepasse1");
   await page.getByLabel("Confirmer le mot de passe").fill("motdepasse1");
   await page.getByRole("button", { name: "Démarrer l'essai gratuit" }).click();
-  await nav("Articles");
-  await page.getByRole("button", { name: "Nouvel article" }).click();
+  await nav("Produits");
+  await page.getByRole("button", { name: "Nouveau produit" }).click();
   await page.getByLabel("Désignation").fill("Sac de ciment");
   await page.getByLabel("Type").selectOption("product");
   await page.getByLabel("Prix unitaire HT (FCFA)").fill("6500");

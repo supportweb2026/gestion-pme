@@ -1,5 +1,7 @@
 import { useMemo } from "react";
-import { formatDate, text, today, useApp, useSettings, useSyncStatus, useTable } from "../context.ts";
+import { formatDate, tabsFor, text, today, useApp, useSettings, useSyncStatus, useTable, type Tab } from "../context.ts";
+import { isDirection } from "../../shared/sales.ts";
+import { CollectCard, DirectionBlocks, SalesDashboard, type Collect } from "./DashboardBlocks.tsx";
 import { formatXaf } from "../../shared/invoice.ts";
 import { forecast, monthlyTarget, targetProgress } from "../../shared/treasury.ts";
 import { invoiceSituations, netXafOf, quoteStatus, rateOf, totalsOf } from "../ledger.ts";
@@ -7,7 +9,22 @@ import { buildReport, EMPTY_FILTERS } from "../reports.ts";
 import { Gains } from "./Gains.tsx";
 
 /**
- * Tableau de bord unique.
+ * Tableau de bord selon l'interface (débrief du 30/12) :
+ *  - Direction (administrateur, directeur, comptable) : chiffres de l'entreprise, actions
+ *    comptables, échéances fiscales et RH, tendance des ventes, classements ;
+ *  - Directeur commercial : ventes de l'équipe, meilleurs vendeurs du mois, objectifs ;
+ *  - Agent commercial : ses ventes et sa progression, jamais les chiffres globaux ;
+ *  - autres rôles : le tableau de bord historique ci-dessous.
+ */
+export function Dashboard() {
+  const { session } = useApp();
+  const role = session.user.role;
+  if (role === "sales_manager" || role === "sales") return <SalesDashboard team={role === "sales_manager"} />;
+  return <FinanceDashboard direction={isDirection(role)} />;
+}
+
+/**
+ * Tableau de bord financier.
  *  1. « À traiter » : ce qui demande une action aujourd'hui (argent à encaisser, retards,
  *     devis sans réponse, brouillons), avec l'objectif du mois s'il est fixé. Indépendant de la période.
  *  1 bis. « Trésorerie à venir » : entrées et sorties attendues à 30, 60 et 90 jours.
@@ -15,8 +32,10 @@ import { Gains } from "./Gains.tsx";
  *     choisie, avec comparaison ; l'analyse détaillée (filtres, répartitions, export) se déplie.
  * Tout est calculé sur l'appareil, donc disponible hors ligne.
  */
-export function Dashboard() {
-  const { go } = useApp();
+function FinanceDashboard({ direction }: { direction: boolean }) {
+  const { go, session } = useApp();
+  const allowed = tabsFor(session.user.role);
+  const goIf = (t: Tab, id?: string) => (allowed.includes(t) ? () => go(t, id) : undefined);
   const invoices = useTable("invoices");
   const payments = useTable("payments");
   const credits = useTable("credit_notes");
@@ -33,13 +52,17 @@ export function Dashboard() {
     let openCount = 0;
     let overdue = 0;
     const late: { id: string; number: string; client: string; due: number; date: string }[] = [];
+    const collect: Collect[] = [];
     for (const inv of invoices) {
       const s = sit.get(inv.id);
       if (!s || s.status === "draft") continue;
       // Les factures en devise sont ramenées en francs CFA au taux du document.
       const dueXaf = Math.round(s.due * s.rate);
       due += dueXaf;
-      if (s.due > 0) openCount++;
+      if (s.due > 0) {
+        openCount++;
+        collect.push({ id: inv.id, number: text(inv.data.number), clientId: text(inv.data.client_id), due: dueXaf, dueDate: text(inv.data.due_date), overdue: s.status === "overdue" });
+      }
       if (s.status === "overdue") {
         overdue += dueXaf;
         late.push({ id: inv.id, number: text(inv.data.number), client: text(inv.data.client_id), due: dueXaf, date: text(inv.data.due_date) });
@@ -48,7 +71,8 @@ export function Dashboard() {
     const openQuotes = quotes.filter((q) => quoteStatus(q) === "sent");
     const drafts = invoices.filter((i) => i.data.status !== "validated" && i.data.status !== "cancelled").length;
     return {
-      due, overdue, drafts,
+      due, overdue, drafts, collect,
+      overdueIds: late.map((l) => l.id),
       lateCount: late.length,
       openCount,
       late: late.sort((a, b) => a.date.localeCompare(b.date)).slice(0, 4),
@@ -147,33 +171,37 @@ export function Dashboard() {
             </ul>
           )}
         </div>
+        {direction ? <CollectCard list={data.collect} clientName={clientName} open={(id) => go("invoices", id)} /> : (
         <div className="card late-card">
-          <div className="card-head">
-            <h3>Factures en retard</h3>
-            {data.late.length > 0 && <span className="badge danger">{data.lateCount}</span>}
+            <div className="card-head">
+              <h3>Factures en retard</h3>
+              {data.late.length > 0 && <span className="badge danger">{data.lateCount}</span>}
+            </div>
+            {data.late.length === 0 ? (
+              <p className="empty-inline"><span className="ok-ico" aria-hidden="true"><MiniIco name="check" /></span>Aucune facture en retard : vos clients sont à jour.</p>
+            ) : (
+              <ul className="list-rows">
+                {data.late.map((l) => (
+                  <li key={l.id}>
+                    <button className="row-link" onClick={() => go("invoices", l.id)}>
+                      <span className="grow">
+                        <b>{clientName(l.client)}</b>
+                        <small><span className="mono">{l.number}</span> · échue le {formatDate(l.date)}</small>
+                      </span>
+                      <span className="grow" style={{ flex: "none", alignItems: "flex-end" }}>
+                        <b className="mono">{formatXaf(l.due)}</b>
+                        <small className="danger-text">{daysLate(l.date)} j de retard</small>
+                      </span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
           </div>
-          {data.late.length === 0 ? (
-            <p className="empty-inline"><span className="ok-ico" aria-hidden="true"><MiniIco name="check" /></span>Aucune facture en retard : vos clients sont à jour.</p>
-          ) : (
-            <ul className="list-rows">
-              {data.late.map((l) => (
-                <li key={l.id}>
-                  <button className="row-link" onClick={() => go("invoices", l.id)}>
-                    <span className="grow">
-                      <b>{clientName(l.client)}</b>
-                      <small><span className="mono">{l.number}</span> · échue le {formatDate(l.date)}</small>
-                    </span>
-                    <span className="grow" style={{ flex: "none", alignItems: "flex-end" }}>
-                      <b className="mono">{formatXaf(l.due)}</b>
-                      <small className="danger-text">{daysLate(l.date)} j de retard</small>
-                    </span>
-                  </button>
-                </li>
-              ))}
-            </ul>
-          )}
-        </div>
+        )}
       </div>
+
+      {direction && <DirectionBlocks overdueIds={data.overdueIds} goIf={goIf} />}
 
       <h3 className="section-title">Trésorerie à venir</h3>
       <div className="card cash-card" role="region" aria-label="Trésorerie à venir">

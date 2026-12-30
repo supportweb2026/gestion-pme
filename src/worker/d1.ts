@@ -45,4 +45,6 @@ export interface Env {
   PLATFORM_COMPANY?: string;
   /** Secret de signature des jetons : `wrangler secret put JWT_SECRET`. */
   JWT_SECRET?: string;
+  /** Workers AI (assistant devis). Absent en local : l'appareil prépare alors le devis seul. */
+  AI?: { run(model: string, input: Record<string, unknown>): Promise<unknown> };
 }
