@@ -46,7 +46,15 @@ async function waitSynced(p) {
   await pill(p).click();
   await pill(p).filter({ hasText: "À jour" }).waitFor({ timeout: 10_000 });
 }
-const nav = (p, label) => p.getByRole("navigation").getByRole("button", { name: label, exact: true }).click();
+// Le menu replie de lui-même les sections qui ne tiennent pas à l'écran : on rouvre la bonne.
+async function nav(p, label) {
+  const btn = p.getByRole("navigation").getByRole("button", { name: label, exact: true });
+  if (!(await btn.isVisible().catch(() => false))) {
+    const closed = p.locator("nav .nav-group-toggle[aria-expanded='false']");
+    for (let i = (await closed.count()) - 1; i >= 0 && !(await btn.isVisible().catch(() => false)); i--) await closed.nth(i).click();
+  }
+  await btn.click();
+}
 const shot = async (p, file) => shots && p.screenshot({ path: join(shots, file), fullPage: true });
 /** Attend que le reste dû affiché atteigne la valeur attendue (l'écran se met à jour après l'écriture). */
 const expectDue = (p, value) => p.getByTestId("due").filter({ hasText: new RegExp(`^${value}$`) }).waitFor({ timeout: 10_000 });

@@ -183,7 +183,10 @@ try {
   await page.getByRole("row", { name: new RegExp(`FA-${YEAR}-00002.*En retard`) }).waitFor();
 
   step("Modules pas finis : pastille « Bientôt » et page d'attente");
-  await page.getByRole("navigation").getByRole("button", { name: /^Comptabilité Bientôt$/ }).click();
+  const soonBtn = page.getByRole("navigation").getByRole("button", { name: /^Comptabilité Bientôt$/ });
+  // Le menu replie de lui-même « Bientôt disponible » quand il ne tient pas à l'écran.
+  if (!(await soonBtn.isVisible())) await page.locator("#grp-soon").click();
+  await soonBtn.click();
   await page.getByTestId("coming-soon").filter({ hasText: "Bientôt disponible" }).waitFor();
   await page.getByRole("button", { name: "Retour au tableau de bord" }).click();
   await page.getByRole("heading", { name: "Tableau de bord" }).waitFor();
