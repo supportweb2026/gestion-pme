@@ -176,7 +176,8 @@ try {
   await wd.getByLabel("Échéance de la parade").fill(day(5));
   await wd.getByRole("button", { name: "Enregistrer le point" }).click();
   await wd.waitFor({ state: "detached" });
-  assert.equal(await a.getByTestId("watch-alert").count(), 0, "plus d'alerte : la parade est à jour");
+  // Plus d'alerte : la parade est à jour (attendue, le recalcul suit l'enregistrement).
+  await a.getByTestId("watch-alert").waitFor({ state: "detached", timeout: 5000 });
   row = await vigilanceRow();
   assert.match(row.light, /orange/, row.text);
   assert.match(row.text, /Point de vigilance fort suivi/);

@@ -2461,3 +2461,37 @@ select.follow-up { width: auto; min-height: 40px; height: 40px; padding: 0 34px 
 .field-static .field-label { font-weight: 600; color: var(--ink-2); }
 .field-static > span:last-child { min-height: 40px; display: flex; align-items: center; }
 .doc-facts .inline-select { min-height: 32px; padding: 4px 32px 4px 10px; font-size: 0.875rem; width: auto; max-width: 100%; }
+
+/* Tableaux de bord par interface : cartes en trois colonnes, listes, tendance, objectifs. */
+.dash-trio { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; margin-bottom: 16px; align-items: start; }
+@media (max-width: 1180px) { .dash-trio { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 760px) { .dash-trio { grid-template-columns: minmax(0, 1fr); gap: 12px; } }
+.dash-list { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.dash-list .card-head { margin-bottom: 4px; }
+.dash-list > p.small { margin: 0; }
+.card-head-end { display: inline-flex; align-items: center; gap: 10px; }
+.list-rows .row-static { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; }
+.list-rows .row-end { flex: none; align-items: flex-end; text-align: right; max-width: 45%; }
+.rank-list .rank-n { width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; flex: none; font-size: 0.75rem; font-weight: 700; background: var(--subtle); color: var(--ink-2); }
+.rank-list .rank-val { flex: none; font-weight: 600; }
+.trend-legend { margin-top: -2px; }
+.trend-rows { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 14px; }
+.trend-rows li { display: grid; grid-template-columns: 44px minmax(0, 1fr) auto; align-items: center; gap: 12px; }
+.trend-month { font-size: 0.8125rem; font-weight: 600; color: var(--ink-2); text-transform: capitalize; }
+.trend-bars { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.trend-bar { display: block; height: 10px; border-radius: 0 4px 4px 0; min-width: 0; }
+.trend-bar.now { background: var(--series-1); }
+.trend-bar.prev { background: var(--series-1-soft); }
+.trend-values { display: flex; flex-direction: column; align-items: flex-end; line-height: 1.25; }
+.trend-values b { font-weight: 600; font-size: 0.875rem; }
+.trend-values small { font-size: 0.75rem; }
+.progress-card .receivable-amount { font-size: 1.875rem; }
+.goal-bar { position: relative; height: 10px; border-radius: 999px; background: #EEF1F5; }
+.goal-bar span { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 999px; }
+.goal-bar span.ok { background: var(--accent); }
+.goal-bar span.late { background: var(--warn); }
+.goal-bar i { position: absolute; top: -4px; bottom: -4px; width: 2px; margin-left: -1px; background: var(--ink-2); border-radius: 1px; }
+.tax-cal { display: flex; flex-direction: column; gap: 10px; margin-bottom: 8px; }
+.tax-cal-row { display: grid; grid-template-columns: minmax(0, 1fr) 90px 170px 40px; gap: 10px; align-items: end; }
+@media (max-width: 640px) { .tax-cal-row { grid-template-columns: minmax(0, 1fr) 80px; } .tax-cal-row label:first-child { grid-column: 1 / -1; } }
+.dashboard > .dash-list { margin-bottom: 16px; }

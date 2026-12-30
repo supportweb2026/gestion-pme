@@ -4,7 +4,9 @@
  *  - le directeur commercial crée les fiches agents (contrat, échéances RH, objectif)
  *    et répartit les clients (chef de marque) ;
  *  - un devis prend l'agent du client ; le directeur peut l'attribuer à un autre agent ;
- *  - un agent ne voit que ses ventes, sa fiche, et ni les fiches ni les ventes des autres.
+ *  - un agent ne voit que ses ventes, sa fiche, et ni les fiches ni les ventes des autres ;
+ *  - tableaux de bord : commercial (meilleurs vendeurs, objectifs), agent (ses seules ventes),
+ *    direction (calendrier fiscal, actions, tendance, classements).
  *
  * Prérequis : `npm run build`, Playwright.
  *   node test/e2e/agents.mjs
@@ -183,8 +185,58 @@ try {
   await rows.getByText("Sobraga").first().waitFor();
   assert.equal(await rows.getByText("Comilog").count(), 0, "pas le devis d'Awa");
 
+  step("Tableau de bord commercial : meilleurs vendeurs du mois, objectifs, dernières ventes, RH");
+  await M.nav("Devis");
+  await m.getByRole("row", { name: /Total Gabon/ }).first().click();
+  await m.getByRole("button", { name: "Convertir en facture" }).click();
+  await m.getByRole("button", { name: "Valider la facture" }).click();
+  await m.getByRole("heading", { name: new RegExp(`Facture FA-${YEAR}-`) }).waitFor();
+  await M.synced();
+  await M.nav("Tableau de bord");
+  const podium = m.getByTestId("podium");
+  await podium.getByText("Paul Mba").waitFor();
+  assert.match(await podium.textContent(), /2 000 000 FCFA/);
+  assert.match(await m.getByTestId("team-target").textContent(), /2 000 000/);
+  await m.getByTestId("last-sold").getByText("Campagne d'affichage").waitFor();
+  await m.getByTestId("last-deals").getByText("Total Gabon").waitFor();
+  await m.getByTestId("hr").getByText("Awa Ndong").waitFor();
+  assert.equal(await m.getByText("Trésorerie à venir").count(), 0, "pas la trésorerie de l'entreprise");
+  await M.shot("tableau-commercial.png");
+
+  step("Tableau de bord de l'agent : ses ventes et son objectif, rien des autres");
+  await W.page.reload();
+  await W.synced();
+  await W.nav("Tableau de bord");
+  await w.getByTestId("my-target").waitFor();
+  assert.match(await w.getByTestId("my-target").textContent(), /60 000 000/);
+  await w.getByTestId("last-quotes").getByText("Comilog").waitFor();
+  assert.equal(await w.getByTestId("podium").count(), 0, "pas de classement de l'équipe");
+  const awaText = await w.locator("main").textContent();
+  assert.ok(!awaText.includes("Paul Mba") && !awaText.includes("Campagne d'affichage") && !awaText.includes("Total Gabon"), "rien des ventes de Paul");
+  assert.equal(await w.getByText("Trésorerie à venir").count(), 0);
+  await W.shot("tableau-agent.png");
+
+  step("Tableau de bord Direction : calendrier fiscal, actions, tendance, classements");
+  await a.reload();
+  await A.synced();
+  await A.nav("Réglages");
+  await a.getByRole("tab", { name: "Fiscalité" }).click();
+  await a.getByRole("button", { name: "Proposer le calendrier type (Gabon)" }).click();
+  await a.getByRole("form", { name: "Calendrier fiscal" }).getByRole("button", { name: "Enregistrer" }).click();
+  await a.getByRole("form", { name: "Calendrier fiscal" }).getByText("Enregistré").waitFor();
+  await A.nav("Tableau de bord");
+  await a.getByTestId("taxes").getByText(/Retenues sur salaires/).waitFor();
+  await a.getByTestId("collect").getByText("Total Gabon").waitFor();
+  await a.getByTestId("top-clients").getByText("Total Gabon").waitFor();
+  await a.getByTestId("top-products").getByText("Campagne d'affichage").waitFor();
+  assert.match(await a.getByTestId("trend").textContent(), /2 000 000 FCFA/);
+  await a.getByTestId("actions").waitFor();
+  await a.getByTestId("hr").getByText("Awa Ndong").waitFor();
+  await a.getByText("Trésorerie à venir").waitFor();
+  await A.shot("tableau-direction.png");
+
   assert.deepEqual(errors, []);
-  console.log("\nRecette de la force de vente réussie.");
+  console.log("\nRecette de la force de vente et des tableaux de bord réussie.");
 } finally {
   await browser.close();
   server.kill();

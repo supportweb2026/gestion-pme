@@ -4,6 +4,7 @@ import { QUOTE_SERIES } from "./documents.ts";
 import { checkSignature } from "./signature.ts";
 import { checkProjectChange, checkProjectPermission, COMPANY_COST_ID, type ProjectContext } from "./projectRules.ts";
 import { canReadSales, checkSalesPermission, type ReadScope, type SalesContext } from "./sales.ts";
+import { checkTaxItem } from "./dashboard.ts";
 
 /** Tables synchronisées entre appareils. */
 export const SYNC_TABLES = [
@@ -222,7 +223,12 @@ export function checkPermission(actor: Actor, existing: SyncRecord | null, chang
   }
   if (change.tbl === "settings") {
     if ("closed_until" in change.patch && !["admin", "accountant"].includes(actor.role)) return "clôture réservée au comptable et à l'administrateur";
-    const other = Object.keys(change.patch).filter((k) => k !== "closed_until");
+    if ("tax_calendar" in change.patch) {
+      if (!["admin", "director", "accountant"].includes(actor.role)) return "calendrier fiscal réservé à la direction et au comptable";
+      const cal = change.patch.tax_calendar;
+      if (!Array.isArray(cal) || cal.length > 40 || cal.some((it) => typeof checkTaxItem(it) === "string")) return "calendrier fiscal invalide";
+    }
+    const other = Object.keys(change.patch).filter((k) => k !== "closed_until" && k !== "tax_calendar");
     if (other.length && !["admin", "director"].includes(actor.role)) return "réglages réservés à la direction";
   }
   if (change.tbl === "expenses") {
