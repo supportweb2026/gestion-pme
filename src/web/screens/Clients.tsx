@@ -1,7 +1,9 @@
 import { ImportCsv } from "../ImportCsv.tsx";
 import { contactsSearchText } from "../../shared/contacts.ts";
 import { useMemo, useState, type FormEvent } from "react";
-import { normalize, text, useApp, useTable } from "../context.ts";
+import { can, normalize, text, useApp, useTable } from "../context.ts";
+import { agentName } from "../../shared/sales.ts";
+import { assignClient } from "../salesStats.ts";
 import { formatXaf } from "../../shared/invoice.ts";
 import { checkAgreedDiscount } from "../../shared/catalog.ts";
 import type { SyncRecord } from "../../shared/sync.ts";
@@ -29,8 +31,12 @@ export async function savePatch(
 }
 
 export function Clients({ open, setOpen }: { open: string | null; setOpen: (id: string | null) => void }) {
-  const { db } = useApp();
+  const { db, session } = useApp();
   const clients = useTable("clients");
+  const agents = useTable("agents");
+  const quotes = useTable("quotes");
+  const lead = can.leadSales(session.user.role);
+  const agentLabel = (id: unknown) => agentName(agents.find((a) => a.id === id));
   const invoices = useTable("invoices");
   const payments = useTable("payments");
   const credits = useTable("credit_notes");
@@ -72,9 +78,12 @@ export function Clients({ open, setOpen }: { open: string | null; setOpen: (id: 
     if ("error" in discount) return setFormError(discount.error);
     const isNew = editing === "new";
     const before = isNew ? {} : (editing as SyncRecord).data;
-    const { agreed_discount: _raw, ...values } = f as Record<string, unknown>;
+    const { agreed_discount: _raw, agent_id: agent, ...values } = f as Record<string, unknown>;
     if (discount.value || Number(before.agreed_discount)) values.agreed_discount = discount.value;
-    await savePatch(db, "clients", isNew ? db.newId("cli") : (editing as SyncRecord).id, before, values);
+    const id = isNew ? db.newId("cli") : (editing as SyncRecord).id;
+    await savePatch(db, "clients", id, before, values);
+    // Chef de marque : choisi par la direction commerciale ; les ventes passées gardent leur agent.
+    if (lead && typeof agent === "string") await assignClient(db, { id, tbl: "clients", data: before, clocks: {} }, agent, { quotes, invoices, credits });
     setFormError(null);
     setEditing(null);
   }
@@ -100,6 +109,16 @@ export function Clients({ open, setOpen }: { open: string | null; setOpen: (id: 
               defaultValue={editing === "new" || !Number(editing.data.agreed_discount) ? "" : String(editing.data.agreed_discount)} />
             <small className="hint">Appliquée d'office à chaque ligne de ses nouveaux devis et factures ; modifiable ligne par ligne.</small>
           </label>
+          {lead && (
+            <label>
+              Chef de marque
+              <select name="agent_id" defaultValue={editing === "new" ? "" : text(editing.data.agent_id)}>
+                <option value="">Aucun</option>
+                {agents.filter((a) => a.data.active !== false || (editing !== "new" && a.id === editing.data.agent_id)).map((a) => <option key={a.id} value={a.id}>{agentName(a)}</option>)}
+              </select>
+              <small className="hint">Ses ventes lui sont attribuées par défaut.</small>
+            </label>
+          )}
           {formError && <p className="error wide" role="alert">{formError}</p>}
           <div className="form-actions">
             {editing !== "new" && (
@@ -164,7 +183,7 @@ export function Clients({ open, setOpen }: { open: string | null; setOpen: (id: 
         <div className="card table-wrap">
           <table>
             <thead>
-              <tr><th>Raison sociale</th><th>Téléphone</th><th>Ville</th><th>NIF</th><th className="right">Reste dû</th><th className="col-action"><span className="sr-only">Actions</span></th></tr>
+              <tr><th>Raison sociale</th><th>Téléphone</th><th>Ville</th>{agents.length > 0 ? <th>Chef de marque</th> : <th>NIF</th>}<th className="right">Reste dû</th><th className="col-action"><span className="sr-only">Actions</span></th></tr>
             </thead>
             <tbody>
               {shown.map((c) => (
@@ -172,7 +191,7 @@ export function Clients({ open, setOpen }: { open: string | null; setOpen: (id: 
                   <td className="strong"><button className="link-name" onClick={() => { setEditing(null); setOpen(c.id); window.scrollTo(0, 0); }} title="Ouvrir la page du client">{text(c.data.name)}</button></td>
                   <td>{text(c.data.phone) || <span className="muted">—</span>}</td>
                   <td>{text(c.data.city) || <span className="muted">—</span>}</td>
-                  <td>{text(c.data.nif) || <span className="muted">—</span>}</td>
+                  {agents.length > 0 ? <td>{agentLabel(c.data.agent_id) || <span className="muted">—</span>}</td> : <td>{text(c.data.nif) || <span className="muted">—</span>}</td>}
                   <td className={`right mono${dueByClient.get(c.id) ? " strong" : " muted"}`}>{formatXaf(dueByClient.get(c.id) ?? 0)}</td>
                   <td className="right col-action"><button className="ghost small" onClick={() => setEditing(c)}>Modifier</button></td>
                 </tr>

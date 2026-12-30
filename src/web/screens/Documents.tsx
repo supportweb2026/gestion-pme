@@ -4,6 +4,7 @@
  * la suite se fait par actions : accepter, convertir, encaisser, créer un avoir.
  */
 import { agreedDiscount, switchClientDiscount } from "../../shared/catalog.ts";
+import { agentName } from "../../shared/sales.ts";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { can, formatDate, normalize, tabsFor, text, today, useApp, useSettings, useTable, type Tab } from "../context.ts";
 import { ImportHistory } from "../ImportHistory.tsx";
@@ -521,6 +522,21 @@ function DocEditor({ kind, record, clients, backLabel, onClose, onOpen }: {
   const withAgreed = kind !== "credit_notes" && !isDelivery;
   const clientDiscount = withAgreed ? agreedDiscount(client) : 0;
   const changeClient = (next: string) => setClientId(next);
+  // Attribution commerciale : l'agent noté sur le document, sinon le chef de marque du client.
+  // La direction commerciale peut l'attribuer à un autre agent, même après validation.
+  const agents = useTable("agents");
+  const lead = can.leadSales(session.user.role);
+  const attributable = kind === "quotes" || kind === "invoices" || kind === "credit_notes";
+  const clientAgent = text(client?.data.agent_id);
+  const [agentChoice, setAgentChoice] = useState(() => text(record?.data.agent_id));
+  const clientChanged = !!record && clientId !== text(record.data.client_id);
+  const desiredAgent = lead && agentChoice ? agentChoice : !record || clientChanged ? clientAgent : text(record.data.agent_id);
+  /** Agent repris par un document tiré de celui-ci (facture d'un devis, avoir d'une facture…). */
+  const inheritedAgent = text(record?.data.agent_id) || clientAgent;
+  async function reassign(next: string) {
+    setAgentChoice(next);
+    if (numbered && record) await db.write(kind, record.id, { agent_id: next || clientAgent });
+  }
   // Dernière remise convenue reportée sur les lignes (null : pas encore connue, fiches en cours de chargement).
   const appliedDiscount = useRef<number | null>(null);
   useEffect(() => {
@@ -589,6 +605,7 @@ function DocEditor({ kind, record, clients, backLabel, onClose, onOpen }: {
       p.doc_type = docType;
     }
     if (!record) Object.assign(p, { status: "draft", created_by: session.user.id, created_by_name: session.user.name });
+    if (attributable && kind !== "credit_notes" && desiredAgent !== text(record?.data.agent_id)) p.agent_id = desiredAgent;
     return p;
   }
 
@@ -689,6 +706,7 @@ function DocEditor({ kind, record, clients, backLabel, onClose, onOpen }: {
       currency: currencyOf(record),
       rate: rateOf(record),
       project_id: text(record!.data.project_id),
+      agent_id: inheritedAgent,
       quote_id: id,
       quote_number: record!.data.number,
       created_by: session.user.id,
@@ -716,6 +734,7 @@ function DocEditor({ kind, record, clients, backLabel, onClose, onOpen }: {
       currency: currencyOf(record),
       rate: rateOf(record),
       project_id: text(record!.data.project_id),
+      agent_id: inheritedAgent,
       quote_id: id,
       quote_number: record!.data.number,
       created_by: session.user.id,
@@ -745,6 +764,7 @@ function DocEditor({ kind, record, clients, backLabel, onClose, onOpen }: {
       currency: currencyOf(record),
       rate: rateOf(record),
       project_id: text(record!.data.project_id),
+      agent_id: inheritedAgent,
       quote_id: id,
       quote_number: record!.data.number,
       created_by: session.user.id,
@@ -769,6 +789,7 @@ function DocEditor({ kind, record, clients, backLabel, onClose, onOpen }: {
       currency: currencyOf(record),
       rate: rateOf(record),
       project_id: text(record!.data.project_id),
+      agent_id: inheritedAgent,
       source_id: id,
       source_number: record!.data.number,
       subject: refs.subject, client_ref: refs.clientRef,
@@ -791,6 +812,7 @@ function DocEditor({ kind, record, clients, backLabel, onClose, onOpen }: {
       currency: currencyOf(record),
       rate: rateOf(record),
       project_id: text(record!.data.project_id),
+      agent_id: inheritedAgent,
       invoice_id: id,
       invoice_number: record!.data.number,
       subject: refs.subject, client_ref: refs.clientRef,
@@ -815,6 +837,7 @@ function DocEditor({ kind, record, clients, backLabel, onClose, onOpen }: {
       currency,
       rate: currency === "XAF" ? 1 : rate,
       project_id: projectId,
+      agent_id: clientAgent,
       withholding_rate: withholdingRate,
       withholding_label: withholdingRate ? withholding.label : "",
       created_by: session.user.id,
@@ -948,6 +971,14 @@ function DocEditor({ kind, record, clients, backLabel, onClose, onOpen }: {
                 {showDue && <div><dt>{dueLabel}</dt><dd>{dueDate ? formatDate(dueDate) : "—"}</dd></div>}
                 {!isDelivery && <div><dt>Devise</dt><dd>{currency === "XAF" ? "Franc CFA (XAF)" : `${currency} · 1 ${currency} = ${rate} FCFA`}</dd></div>}
                 {project && <div><dt>Projet</dt><dd>{text(project.data.name)}</dd></div>}
+                {attributable && agents.length > 0 && (lead || desiredAgent) && (
+                  <div><dt>Vente attribuée à</dt><dd>{lead ? (
+                    <select className="inline-select" aria-label="Vente attribuée à" value={agentChoice} onChange={(e) => reassign(e.target.value)}>
+                      <option value="">{clientAgent ? `Chef de marque : ${agentName(agents.find((a) => a.id === clientAgent))}` : "Aucun agent"}</option>
+                      {agents.filter((a) => a.id !== clientAgent && (a.data.active !== false || a.id === agentChoice)).map((a) => <option key={a.id} value={a.id}>{agentName(a)}</option>)}
+                    </select>
+                  ) : agentName(agents.find((a) => a.id === desiredAgent)) || "Chef de marque du client"}</dd></div>
+                )}
                 {refs.subject && <div className="fact-wide" data-testid="doc-subject"><dt>Objet</dt><dd>{refs.subject}</dd></div>}
                 {refs.clientRef && <div className="fact-wide" data-testid="doc-client-ref"><dt>Référence de commande</dt><dd className="pre-line">{refs.clientRef}</dd></div>}
                 {refs.paymentTerms && <div className="fact-wide" data-testid="doc-terms"><dt>Conditions de règlement</dt><dd>{refs.paymentTerms}</dd></div>}
@@ -1189,6 +1220,17 @@ function DocEditor({ kind, record, clients, backLabel, onClose, onOpen }: {
             </select>
             {editable && withAgreed && clientDiscount > 0 && <small className="hint" data-testid="agreed-discount">Remise convenue de {clientDiscount.toLocaleString("fr-FR")} % appliquée aux lignes</small>}
           </label>
+          {attributable && agents.length > 0 && (lead ? (
+            <label>
+              Vente attribuée à
+              <select aria-label="Vente attribuée à" value={agentChoice} onChange={(e) => reassign(e.target.value)}>
+                <option value="">{clientAgent ? `Chef de marque : ${agentName(agents.find((a) => a.id === clientAgent))}` : "Aucun agent"}</option>
+                {agents.filter((a) => a.id !== clientAgent && (a.data.active !== false || a.id === agentChoice)).map((a) => <option key={a.id} value={a.id}>{agentName(a)}</option>)}
+              </select>
+            </label>
+          ) : desiredAgent ? (
+            <div className="field-static"><span className="field-label">Vente attribuée à</span><span>{agentName(agents.find((a) => a.id === desiredAgent)) || "Chef de marque du client"}</span></div>
+          ) : null)}
           <label>Date<input type="date" value={date} onChange={(e) => setDate(e.target.value)} /></label>
           {showDue && (
             <label>

@@ -468,7 +468,7 @@ export function checkProjectPermission(actor: Actor, existing: SyncRecord | null
     case "cost_rates":
       return direction ? null : "vous ne pouvez pas modifier l'annuaire ni les coûts horaires";
     case "project_members":
-      return ["admin", "director", "sales", "project_manager"].includes(role) ? null : "vous ne pouvez pas modifier l'équipe de ce projet";
+      return ["admin", "director", "sales_manager", "sales", "project_manager"].includes(role) ? null : "vous ne pouvez pas modifier l'équipe de ce projet";
     case "budget_lines": {
       // R7 : après la validation de Démarrage, un montant ne change qu'avec la révision qui le porte.
       const projectId = str(existing?.data.project_id) || str(p.project_id);
@@ -616,6 +616,8 @@ export function checkProjectPermission(actor: Actor, existing: SyncRecord | null
 
 /** Champs retirés de tout ce qu'un rôle reçoit, historique compris. */
 export const REDACT: Record<string, Record<string, readonly string[]>> = {
+  // Agent commercial : pas l'objectif de chiffre d'affaires de l'entreprise (chiffre global).
+  sales: { settings: ["monthly_target"] },
   employee: {
     projects: ["budget", "hourly_rate", "cost_rate"],
     project_decisions: ["old_value", "new_value", "snapshot", "retention_pct"],

@@ -1101,9 +1101,9 @@ button.reason.selected .radio-dot { border: 5px solid var(--accent); }
 .team-intro p { margin: 0; max-width: 620px; }
 .team-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; margin-bottom: 16px; }
 .team-stats .kpi-sub { line-height: 1.4; }
-.team-table .person { display: flex; align-items: center; gap: 10px; }
-.team-table .person .ini { width: 32px; height: 32px; font-size: 0.75rem; }
-.team-table .person > span:last-child { display: flex; flex-direction: column; line-height: 1.3; }
+.team-table .person, .agents-table .person { display: flex; align-items: center; gap: 10px; }
+.team-table .person .ini, .agents-table .person .ini { width: 32px; height: 32px; font-size: 0.75rem; }
+.team-table .person > span:last-child, .agents-table .person > span:last-child { display: flex; flex-direction: column; line-height: 1.3; }
 .team-table tr.inactive td { color: var(--ink-3); }
 .team-table td { vertical-align: middle; }
 .person-form h3 { margin: 0; }
@@ -2439,3 +2439,25 @@ select.follow-up { width: auto; min-height: 40px; height: 40px; padding: 0 34px 
 }
 .pub-page a.button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); text-decoration: none; }
 .pub-page a.button.primary:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
+
+/* ---- Agents (force de vente) ---- */
+.agents-table .agent-progress { min-width: 220px; }
+.agents-table .agent-progress .split-bar { margin-top: 6px; height: 6px; }
+.agents-table tr.inactive td { opacity: 0.6; }
+.agent-sheet .back-link { margin-bottom: 8px; }
+.agent-sheet h2 { margin-bottom: 16px; }
+.hr-deadlines, .assign-clients { border: 1px solid var(--line); border-radius: var(--radius-lg); padding: 14px 16px; margin: 0; display: flex; flex-direction: column; gap: 10px; }
+.hr-deadlines legend, .assign-clients legend { font-weight: 600; padding: 0 6px; }
+.hr-row { display: grid; grid-template-columns: 1fr 180px auto; gap: 10px; align-items: center; }
+.assign-clients input[type=search] { max-width: 340px; }
+.check-list { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 6px 16px; max-height: 320px; overflow: auto; }
+.facts { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px 24px; margin: 0 0 12px; }
+.facts dt { font-size: 0.8125rem; color: var(--ink-3); font-weight: 600; }
+.facts dd { margin: 4px 0 0; }
+@media (max-width: 720px) {
+  .hr-row { grid-template-columns: 1fr; }
+}
+.field-static { display: flex; flex-direction: column; gap: 6px; font-size: 0.875rem; }
+.field-static .field-label { font-weight: 600; color: var(--ink-2); }
+.field-static > span:last-child { min-height: 40px; display: flex; align-items: center; }
+.doc-facts .inline-select { min-height: 32px; padding: 4px 32px 4px 10px; font-size: 0.875rem; width: auto; max-width: 100%; }
