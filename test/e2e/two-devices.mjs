@@ -86,8 +86,8 @@ try {
   await A.page.getByLabel("Ville").fill("Port-Gentil");
   await A.page.getByRole("button", { name: "Enregistrer" }).click();
 
-  await nav(A.page, "Articles");
-  await A.page.getByRole("button", { name: "Nouvel article" }).click();
+  await nav(A.page, "Produits");
+  await A.page.getByRole("button", { name: "Nouveau produit" }).click();
   await A.page.getByLabel("Désignation").fill("Audit informatique");
   await A.page.getByLabel("Prix unitaire HT (FCFA)").fill("150000");
   await A.page.getByRole("button", { name: "Enregistrer" }).click();
@@ -99,7 +99,7 @@ try {
   await B.page.getByLabel("Mot de passe").fill("motdepasse1");
   await B.page.getByRole("button", { name: "Se connecter" }).click();
   await waitSynced(B.page);
-  await nav(B.page, "Articles");
+  await nav(B.page, "Produits");
   await B.page.getByRole("cell", { name: "Audit informatique" }).waitFor();
   await B.page.evaluate(() => navigator.serviceWorker.ready);
 
@@ -262,7 +262,7 @@ try {
   await A.page.getByRole("cell", { name: "Comilog" }).waitFor();
 
   step("Import d'articles exportés d'un autre logiciel : prix, description et unité reconnus");
-  await nav(A.page, "Articles");
+  await nav(A.page, "Produits");
   await A.page.getByLabel("Fichier à importer (CSV ou Excel)").setInputFiles({
     name: "produits.csv", mimeType: "text/csv",
     buffer: Buffer.from("ID,Nom,TVA,Prix d'achat HT,TVA,PU H.T.,PU T.T.C.,Description,Unité\r\n9,Audit réseau complet,,,18,150000.0,177000.0,\"Diagnostic\n'- Rapport\",FORFAIT\r\n"),

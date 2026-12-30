@@ -3,6 +3,7 @@
  * (facturé, encaissé, reste dû, retard), ses documents, ses encaissements,
  * ses projets et son historique, avec ses coordonnées sur le côté.
  */
+import { agreedDiscount } from "../../shared/catalog.ts";
 import { useMemo, useState } from "react";
 import { can, formatDate, text, useApp, useTable } from "../context.ts";
 import { formatXaf, PAYMENT_METHODS } from "../../shared/invoice.ts";
@@ -101,6 +102,7 @@ export function ClientPage({ client, onBack, onEdit }: { client: SyncRecord; onB
   const contact: [string, string][] = ([
     ["Téléphone", text(c.phone)], ["E-mail", text(c.email)], ["Adresse", [text(c.address), text(c.city)].filter(Boolean).join("\n")],
     ["NIF", text(c.nif)], ["RCCM", text(c.rccm)],
+    ["Remise convenue", agreedDiscount(client) ? `${agreedDiscount(client).toLocaleString("fr-FR")} %, appliquée à ses nouveaux devis et factures` : ""],
   ] as [string, string][]);
   const initials = text(c.name).split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]).join("").toUpperCase();
 

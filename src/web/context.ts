@@ -75,7 +75,7 @@ export const TAB_LABELS: Record<Tab, string> = {
   reminders: "Relances",
   expenses: "Dépenses",
   clients: "Clients",
-  articles: "Articles",
+  articles: "Produits",
   my_day: "Ma journée",
   projects: "Projets",
   accounting: "Comptabilité",

@@ -92,8 +92,8 @@ try {
   await page.getByLabel("Ville").fill("Moanda");
   await page.getByRole("button", { name: "Enregistrer" }).click();
 
-  await nav("Articles");
-  await page.getByRole("button", { name: "Nouvel article" }).click();
+  await nav("Produits");
+  await page.getByRole("button", { name: "Nouveau produit" }).click();
   await page.getByLabel("Désignation").fill("Développement logiciel (jour)");
   await page.getByLabel("Prix unitaire HT (FCFA)").fill("250000");
   await page.getByRole("button", { name: "Enregistrer" }).click();
