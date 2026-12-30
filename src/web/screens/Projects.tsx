@@ -722,7 +722,7 @@ function ProjectTeam({ project, members, readOnly = false }: { project: SyncReco
   const write = useGuardedWrite();
   const [pick, setPick] = useState("");
   const [error, setError] = useState<string | null>(null);
-  const editable = ["admin", "director", "sales", "project_manager"].includes(session.user.role) && !readOnly;
+  const editable = ["admin", "director", "sales_manager", "sales", "project_manager"].includes(session.user.role) && !readOnly;
   const directory = can.manageTeam(session.user.role);
   const available = team.filter((m) => m.data.active !== false && !members.some((x) => x.data.team_member_id === m.id));
   const legacy = !members.some((m) => m.data.role === "manager") && project.data.manager ? text(project.data.manager) : "";

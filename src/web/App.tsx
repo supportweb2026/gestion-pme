@@ -9,6 +9,7 @@ import { Documents, VIEWS, type DocView } from "./screens/Documents.tsx";
 import { Payments, Reminders } from "./screens/Sales.tsx";
 import { Clients } from "./screens/Clients.tsx";
 import { Articles } from "./screens/Articles.tsx";
+import { Agents } from "./screens/Agents.tsx";
 import { Expenses } from "./screens/Expenses.tsx";
 import { Settings } from "./screens/Settings.tsx";
 import { Accounting } from "./screens/Accounting.tsx";
@@ -678,6 +679,7 @@ function Shell({ db, session, onLogout }: { db: LocalDb; session: Session; onLog
           {tab === "expenses" && !COMING_SOON.expenses && <Expenses />}
           {tab === "clients" && <Clients open={open} setOpen={setOpen} />}
           {tab === "articles" && <Articles />}
+          {tab === "agents" && <Agents />}
           {tab === "my_day" && <MyDay />}
           {tab === "projects" && !COMING_SOON.projects && <Projects open={open} />}
           {tab === "accounting" && !COMING_SOON.accounting && <Accounting />}
@@ -740,11 +742,11 @@ type NavGroup = { key: string; label: string | null; tabs: Tab[] };
 /** Menu groupé par usage : accueil, ventes, fichiers, modules à venir, puis administration. */
 function navGroups(ready: Tab[], soon: Tab[]): NavGroup[] {
   const pick = (list: Tab[]) => list.filter((t) => ready.includes(t));
-  const used = new Set<Tab>(["dashboard", "gains", ...SALES_TABS, "clients", "articles", "settings", "platform"]);
+  const used = new Set<Tab>(["dashboard", "gains", ...SALES_TABS, "clients", "articles", "agents", "settings", "platform"]);
   const groups: NavGroup[] = [
     { key: "home", label: null, tabs: pick(["dashboard"]) },
     { key: "sales", label: "Ventes", tabs: pick(SALES_TABS) },
-    { key: "files", label: "Répertoire", tabs: pick(["clients", "articles"]) },
+    { key: "files", label: "Répertoire", tabs: pick(["clients", "articles", "agents"]) },
     { key: "other", label: "Gestion", tabs: ready.filter((t) => !used.has(t)) },
     { key: "soon", label: "Bientôt disponible", tabs: soon },
     // Réglages : toujours visibles en bas du menu, sans section à déplier.
@@ -756,7 +758,7 @@ function navGroups(ready: Tab[], soon: Tab[]): NavGroup[] {
 const TAB_ICONS: Record<Tab, IconName> = {
   dashboard: "home", gains: "chart", quotes: "quote", orders: "order", deliveries: "truck", invoices: "invoice", deposits: "deposit",
   recurring: "repeat", credit_notes: "credit", payments: "cash", reminders: "bell", expenses: "wallet",
-  clients: "users", articles: "box", my_day: "today", projects: "folder", accounting: "ledger", settings: "gear", platform: "shield",
+  clients: "users", articles: "box", agents: "badge", my_day: "today", projects: "folder", accounting: "ledger", settings: "gear", platform: "shield",
 };
 
 /** Lien du menu. Un module pas encore ouvert est grisé et porte la mention « Bientôt ». */
@@ -777,7 +779,7 @@ function NavItem({ tab, active, onClick, short = false, tip = false }: { tab: Ta
   );
 }
 
-type IconName = "today" | "home" | "quote" | "invoice" | "credit" | "wallet" | "users" | "box" | "folder" | "ledger" | "gear" | "shield" | "logout" | "more" | "close" | "clock" | "chart" | "collapse" | "expand" | "order" | "truck" | "deposit" | "repeat" | "cash" | "bell";
+type IconName = "today" | "home" | "quote" | "invoice" | "credit" | "wallet" | "users" | "box" | "folder" | "ledger" | "gear" | "shield" | "logout" | "more" | "close" | "clock" | "chart" | "collapse" | "expand" | "order" | "truck" | "deposit" | "repeat" | "cash" | "bell" | "badge";
 const ICON_PATHS: Record<IconName, string[]> = {
   today: ["M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z", "M12 7v5l3 2", "M12 3V1.5", "M9.5 1.5h5"],
   home: ["M3 10.5 12 3l9 7.5", "M5 9.5V20h14V9.5", "M10 20v-6h4v6"],
@@ -787,6 +789,7 @@ const ICON_PATHS: Record<IconName, string[]> = {
   repeat: ["M17 3l3 3-3 3", "M4 11V9a3 3 0 0 1 3-3h13", "M7 21l-3-3 3-3", "M20 13v2a3 3 0 0 1-3 3H4"],
   cash: ["M3 7h18v10H3z", "M12 14.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5z", "M6.5 10v.01", "M17.5 14v.01"],
   bell: ["M6 16V11a6 6 0 1 1 12 0v5l1.5 2h-15z", "M10 20.5h4"],
+  badge: ["M4 6a1 1 0 0 1 1-1h14a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1z", "M9.5 12a2 2 0 1 0 0-4 2 2 0 0 0 0 4z", "M6.5 16.5a3 3 0 0 1 6 0", "M14.5 10h3", "M14.5 14h3"],
   quote: ["M14 3H6a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8z", "M14 3v5h5", "M8.5 13h7", "M8.5 17h4"],
   invoice: ["M6 3h12v18l-3-2-3 2-3-2-3 2z", "M9 8h6", "M9 12h6", "M9 16h3"],
   credit: ["M6 3h12v18l-3-2-3 2-3-2-3 2z", "M9 12h6"],

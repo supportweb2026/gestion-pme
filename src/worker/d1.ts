@@ -54,6 +54,8 @@ export interface Env {
   MAIL_FROM?: string;
   /** Adresse publique de l'application, pour les liens envoyés par e-mail. */
   APP_URL?: string;
+  /** Workers AI (assistant devis). Absent en local : l'appareil prépare alors le devis seul. */
+  AI?: { run(model: string, input: Record<string, unknown>): Promise<unknown> };
 }
 
 /** Sous-ensemble de l'API d'envoi de Cloudflare Email Service utilisé par le Worker. */

@@ -3,6 +3,8 @@
  * (facturé, encaissé, reste dû, retard), ses documents, ses encaissements,
  * ses projets et son historique, avec ses coordonnées sur le côté.
  */
+import { agreedDiscount } from "../../shared/catalog.ts";
+import { agentName } from "../../shared/sales.ts";
 import { useMemo, useState } from "react";
 import { can, formatDate, text, useApp, useTable } from "../context.ts";
 import { formatXaf, PAYMENT_METHODS } from "../../shared/invoice.ts";
@@ -27,6 +29,7 @@ export function ClientPage({ client, onBack, onEdit }: { client: SyncRecord; onB
   const invoices = useTable("invoices");
   const quotes = useTable("quotes");
   const credits = useTable("credit_notes");
+  const agents = useTable("agents");
   const payments = useTable("payments");
   const projects = useTable("projects");
   const [view, setView] = useState<View>("documents");
@@ -90,7 +93,7 @@ export function ClientPage({ client, onBack, onEdit }: { client: SyncRecord; onB
   ].sort((a, b) => b.date.localeCompare(a.date)), [data]);
   const histPaged = usePaged(history, "h");
 
-  const canSell = can.manageCompany(session.user.role) || ["sales", "accountant", "project_manager"].includes(session.user.role);
+  const canSell = can.manageCompany(session.user.role) || ["sales_manager", "sales", "accountant", "project_manager"].includes(session.user.role);
   const create = (tbl: "quotes" | "invoices") => { presetNewDoc(client.id); go(tbl, "new"); };
   const contacts = contactsOf(c);
   const mainContact = contacts.find((x) => x.main);
@@ -101,7 +104,9 @@ export function ClientPage({ client, onBack, onEdit }: { client: SyncRecord; onB
   const contact: [string, string][] = ([
     ["Téléphone", text(c.phone)], ["E-mail", text(c.email)], ["Adresse", [text(c.address), text(c.city)].filter(Boolean).join("\n")],
     ["NIF", text(c.nif)], ["RCCM", text(c.rccm)],
-  ] as [string, string][]);
+    ["Chef de marque", agentName(agents.find((a) => a.id === c.agent_id))],
+    ["Remise convenue", agreedDiscount(client) ? `${agreedDiscount(client).toLocaleString("fr-FR")} %, appliquée à ses nouveaux devis et factures` : ""],
+  ] as [string, string][]).filter(([label, value]) => value || !["Chef de marque", "Remise convenue"].includes(label));
   const initials = text(c.name).split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]).join("").toUpperCase();
 
   return (
@@ -270,7 +275,7 @@ export function ClientPage({ client, onBack, onEdit }: { client: SyncRecord; onB
             ) : <p className="muted small">Aucun contact enregistré.</p>}
             <button className="link small" onClick={() => setView("contacts")}>{contacts.length > 1 ? `Voir les ${contacts.length} contacts` : "Ouvrir le carnet de contacts"}</button>
           </div>
-          {["admin", "director", "accountant", "sales"].includes(session.user.role) && <PortalCard client={client} companyId={session.company.id} />}
+          {["admin", "director", "accountant", "sales_manager", "sales"].includes(session.user.role) && <PortalCard client={client} companyId={session.company.id} />}
           {(data.thisYear > 0 || data.lastYear > 0) && (
             <div className="card">
               <div className="aside-label">Facturé par année</div>
