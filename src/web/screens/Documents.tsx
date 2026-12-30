@@ -3,7 +3,8 @@
  * Un document numéroté (devis envoyé, facture ou avoir validé) est figé ;
  * la suite se fait par actions : accepter, convertir, encaisser, créer un avoir.
  */
-import { useEffect, useMemo, useState } from "react";
+import { agreedDiscount, switchClientDiscount } from "../../shared/catalog.ts";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { can, formatDate, normalize, tabsFor, text, today, useApp, useSettings, useTable, type Tab } from "../context.ts";
 import { ImportHistory } from "../ImportHistory.tsx";
 import { Pager, readPageSize } from "../Pager.tsx";
@@ -516,6 +517,20 @@ function DocEditor({ kind, record, clients, backLabel, onClose, onOpen }: {
     setRate(rateFor(code, settings.rates as Record<string, number> | undefined));
   };
   const client = clients.find((c) => c.id === clientId) ?? null;
+  // Remise convenue avec le client : appliquée d'office aux lignes des devis et factures (pas aux avoirs ni aux bons sans prix).
+  const withAgreed = kind !== "credit_notes" && !isDelivery;
+  const clientDiscount = withAgreed ? agreedDiscount(client) : 0;
+  const changeClient = (next: string) => setClientId(next);
+  // Dernière remise convenue reportée sur les lignes (null : pas encore connue, fiches en cours de chargement).
+  const appliedDiscount = useRef<number | null>(null);
+  useEffect(() => {
+    if (!withAgreed || !client) return;
+    const before = appliedDiscount.current;
+    appliedDiscount.current = clientDiscount;
+    // Un brouillon rouvert garde ses lignes ; un nouveau document reçoit la remise dès que le client est connu.
+    if (before === null && record) return;
+    if (editable) setLines((ls) => switchClientDiscount(ls, before ?? 0, clientDiscount));
+  }, [clientId, clientDiscount, !!client]);
   const situation: Situation | undefined = kind === "invoices" && record ? situations.get(record.id) : undefined;
   const sourceInvoice = kind === "credit_notes" ? invoices.find((i) => i.id === record?.data.invoice_id) : undefined;
   // Taxes : figées sur un document émis ; un brouillon suit les réglages du moment,
@@ -550,6 +565,8 @@ function DocEditor({ kind, record, clients, backLabel, onClose, onOpen }: {
       unit: text(a.data.unit) || undefined,
       // La description de l'article devient le détail de la ligne, sans écraser un détail déjà saisi.
       ...(text(a.data.description) && !lines[i]?.description ? { description: text(a.data.description) } : {}),
+      // Remise convenue du client, sauf si la ligne a déjà sa propre remise.
+      ...(clientDiscount > 0 && !lines[i]?.discount ? { discount: clientDiscount } : {}),
       // Prix d'achat du moment, figé sur la ligne pour la marge (converti dans la devise du document).
       cost: a.data.cost === undefined || a.data.cost === null || a.data.cost === ""
         ? undefined
@@ -1167,9 +1184,10 @@ function DocEditor({ kind, record, clients, backLabel, onClose, onOpen }: {
         <div className="doc-fields">
           <label>
             Client
-            <select value={clientId} onChange={(e) => setClientId(e.target.value)} disabled={kind === "credit_notes"}>
+            <select aria-label="Client" value={clientId} onChange={(e) => changeClient(e.target.value)} disabled={kind === "credit_notes"}>
               {clients.map((c) => <option key={c.id} value={c.id}>{text(c.data.name)}</option>)}
             </select>
+            {editable && withAgreed && clientDiscount > 0 && <small className="hint" data-testid="agreed-discount">Remise convenue de {clientDiscount.toLocaleString("fr-FR")} % appliquée aux lignes</small>}
           </label>
           <label>Date<input type="date" value={date} onChange={(e) => setDate(e.target.value)} /></label>
           {showDue && (
@@ -1259,7 +1277,7 @@ function DocEditor({ kind, record, clients, backLabel, onClose, onOpen }: {
               ) : (
                 <tr key={i}>
                   <td>
-                    <input aria-label="Désignation" list="articles-list" placeholder="Article du catalogue ou désignation libre" value={l.label} onChange={(e) => pickArticle(i, e.target.value)} />
+                    <input aria-label="Désignation" list="articles-list" placeholder="Produit du catalogue ou désignation libre" value={l.label} onChange={(e) => pickArticle(i, e.target.value)} />
                     {l.description !== undefined
                       ? <textarea className="line-desc" autoFocus={l.description === ""} aria-label="Détail de la ligne" rows={Math.min(8, Math.max(2, l.description.split("\n").length))} placeholder="Détail affiché sous la désignation" value={l.description} onChange={(e) => update(i, { description: e.target.value })} onBlur={() => l.description === "" && update(i, { description: undefined })} />
                       : <button type="button" className="link small add-detail" onClick={() => update(i, { description: "" })}>+ Détail</button>}
@@ -1284,7 +1302,7 @@ function DocEditor({ kind, record, clients, backLabel, onClose, onOpen }: {
           </table>
         </div>
         <div className="line-tools">
-          <button className="ghost add-line" onClick={() => setLines((ls) => [...ls, emptyLine()])}>+ Ajouter une ligne</button>
+          <button className="ghost add-line" onClick={() => setLines((ls) => [...ls, { ...emptyLine(), ...(clientDiscount ? { discount: clientDiscount } : {}) }])}>+ Ajouter une ligne</button>
           <button className="ghost add-line" onClick={() => setLines((ls) => {
             const title = { label: "", qty: 0, unitPrice: 0, vatRate: 0, section: true };
             const last = ls[ls.length - 1];

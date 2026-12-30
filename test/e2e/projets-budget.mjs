@@ -119,8 +119,8 @@ try {
   await a.getByLabel("Raison sociale").fill("CNAMGS");
   await a.getByRole("button", { name: "Enregistrer" }).click();
   for (const [label, kind, unit, price, cost] of [["Pose de câblage", "service", "h", 15000, null], ["Câble électrique 3G2,5", "product", "m", 2000, 1200]]) {
-    await nav(a, "Articles");
-    await a.getByRole("button", { name: "Nouvel article" }).click();
+    await nav(a, "Produits");
+    await a.getByRole("button", { name: "Nouveau produit" }).click();
     await a.getByLabel("Désignation").fill(label);
     await a.getByLabel("Type").selectOption(kind);
     await a.getByLabel("Unité").fill(unit);

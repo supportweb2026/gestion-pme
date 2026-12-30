@@ -3,6 +3,7 @@ import { contactsSearchText } from "../../shared/contacts.ts";
 import { useMemo, useState, type FormEvent } from "react";
 import { normalize, text, useApp, useTable } from "../context.ts";
 import { formatXaf } from "../../shared/invoice.ts";
+import { checkAgreedDiscount } from "../../shared/catalog.ts";
 import type { SyncRecord } from "../../shared/sync.ts";
 import { invoiceSituations } from "../ledger.ts";
 import { usePaged } from "../Pager.tsx";
@@ -36,6 +37,7 @@ export function Clients({ open, setOpen }: { open: string | null; setOpen: (id: 
   const [editing, setEditing] = useState<SyncRecord | "new" | null>(null);
   const [query, setQuery] = useState("");
   const [onlyDue, setOnlyDue] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
 
   const situations = useMemo(() => invoiceSituations(invoices, payments, credits), [invoices, payments, credits]);
   const dueByClient = useMemo(() => {
@@ -65,8 +67,15 @@ export function Clients({ open, setOpen }: { open: string | null; setOpen: (id: 
     const f = Object.fromEntries([...new FormData(e.currentTarget)].map(([k, v]) => [k, String(v).trim()]));
     // Case à cocher : absente du formulaire quand elle est décochée.
     f.individual = f.individual ? "1" : "";
+    // Remise convenue : règle commerciale du client, appliquée d'office à ses nouveaux devis et factures.
+    const discount = checkAgreedDiscount(f.agreed_discount ?? "");
+    if ("error" in discount) return setFormError(discount.error);
     const isNew = editing === "new";
-    await savePatch(db, "clients", isNew ? db.newId("cli") : (editing as SyncRecord).id, isNew ? {} : (editing as SyncRecord).data, f);
+    const before = isNew ? {} : (editing as SyncRecord).data;
+    const { agreed_discount: _raw, ...values } = f as Record<string, unknown>;
+    if (discount.value || Number(before.agreed_discount)) values.agreed_discount = discount.value;
+    await savePatch(db, "clients", isNew ? db.newId("cli") : (editing as SyncRecord).id, before, values);
+    setFormError(null);
     setEditing(null);
   }
 
@@ -85,6 +94,13 @@ export function Clients({ open, setOpen }: { open: string | null; setOpen: (id: 
             <input type="checkbox" name="individual" defaultChecked={editing !== "new" && Boolean(editing.data.individual)} />
             Particulier (personne physique)
           </label>
+          <label>
+            Remise commerciale convenue (%)
+            <input name="agreed_discount" type="number" min="0" max="100" step="any" inputMode="decimal" placeholder="Aucune"
+              defaultValue={editing === "new" || !Number(editing.data.agreed_discount) ? "" : String(editing.data.agreed_discount)} />
+            <small className="hint">Appliquée d'office à chaque ligne de ses nouveaux devis et factures ; modifiable ligne par ligne.</small>
+          </label>
+          {formError && <p className="error wide" role="alert">{formError}</p>}
           <div className="form-actions">
             {editing !== "new" && (
               <button type="button" className="ghost danger" onClick={async () => {
@@ -94,7 +110,7 @@ export function Clients({ open, setOpen }: { open: string | null; setOpen: (id: 
                 }
               }}>Supprimer</button>
             )}
-            <button type="button" className="ghost" onClick={() => setEditing(null)}>Annuler</button>
+            <button type="button" className="ghost" onClick={() => { setFormError(null); setEditing(null); }}>Annuler</button>
             <button className="primary">Enregistrer</button>
           </div>
         </form>

@@ -1,6 +1,7 @@
 import { ImportCsv } from "../ImportCsv.tsx";
 import { useState, type FormEvent } from "react";
-import { formatDate, normalize, text, today, useApp, useTable } from "../context.ts";
+import { can, formatDate, normalize, text, today, useApp, useSettings, useTable } from "../context.ts";
+import { OFFER_LABELS, OFFER_PLURAL, offerOf, parseDomains, productDomains, type Offer } from "../../shared/catalog.ts";
 import { usePaged } from "../Pager.tsx";
 import { DEFAULT_VAT_RATE, formatXaf } from "../../shared/invoice.ts";
 import type { SyncRecord } from "../../shared/sync.ts";
@@ -11,7 +12,11 @@ import { isTracked, onOrder, qtyFr, STOCK_MOVE_LABELS, weightedCost, type StockL
 
 const UNITS = ["", "u", "h", "jour", "mois", "forfait", "kg", "m", "m²", "l"];
 
-/** Catalogue : un article choisi dans une facture remplit son prix et sa TVA. */
+/**
+ * Produits (catalogue) : un produit choisi dans un devis ou une facture remplit son prix et sa TVA.
+ * Chaque produit est rattaché à un domaine d'activité et à une formule (contrat annuel ou
+ * prestation ponctuelle), qui servent de filtres ici et dans les tableaux de bord.
+ */
 export function Articles() {
   const { db, session } = useApp();
   const articles = useTable("articles");
@@ -19,6 +24,15 @@ export function Articles() {
   const [query, setQuery] = useState("");
   const [kind, setKind] = useState("service");
   const [lowOnly, setLowOnly] = useState(false);
+  const [offer, setOffer] = useState<Offer | "">("");
+  const [domain, setDomain] = useState("");
+  const [editDomains, setEditDomains] = useState(false);
+  const settings = useSettings();
+  const domains = productDomains(settings);
+  // Domaines encore portés par des produits mais retirés de la liste : gardés dans le filtre.
+  const usedDomains = [...new Set(articles.map((a) => text(a.data.domain)).filter(Boolean))];
+  const filterDomains = [...domains, ...usedDomains.filter((d) => !domains.includes(d)).sort((a, b) => a.localeCompare(b, "fr"))];
+  const countOffer = (o: Offer) => articles.filter((a) => offerOf(a.data) === o).length;
   const [stockOf, setStockOf] = useState<string | null>(null);
   const { levels } = useStock();
   const purchaseOrders = useTable("purchase_orders");
@@ -37,8 +51,10 @@ export function Articles() {
   const rows = articles
     .filter((a) => !q || normalize(`${text(a.data.ref)} ${text(a.data.label)} ${text(a.data.description)}`).includes(q))
     .filter((a) => !lowOnly || levels.get(a.id)?.low)
+    .filter((a) => !offer || offerOf(a.data) === offer)
+    .filter((a) => !domain || (domain === "-" ? !text(a.data.domain) : text(a.data.domain) === domain))
     .sort((a, b) => text(a.data.label).localeCompare(text(b.data.label), "fr"));
-  const { shown, pager } = usePaged(rows, `${q}|${lowOnly}`);
+  const { shown, pager } = usePaged(rows, `${q}|${lowOnly}|${offer}|${domain}`);
 
   async function save(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -47,6 +63,8 @@ export function Articles() {
       ref: f.ref.trim(),
       label: f.label.trim(),
       kind: f.kind,
+      domain: String(f.domain ?? "").trim().slice(0, 60),
+      offer: f.offer === "annual" || f.offer === "one_off" ? f.offer : "",
       unit: f.unit.trim(),
       description: String(f.description ?? "").trim(),
       price: Math.round(Number(f.price) || 0),
@@ -75,8 +93,8 @@ export function Articles() {
     <section>
       <div className="page-head">
         <div>
-          <h2>Articles et services</h2>
-          <p className="muted small">{articles.length === 0 ? "Votre catalogue de produits et services" : `${articles.length} article${articles.length > 1 ? "s" : ""}`}{levels.size > 0 ? ` · stock valorisé ${formatXaf(stockValue)}` : ""}</p>
+          <h2>Produits</h2>
+          <p className="muted small">{articles.length === 0 ? "Votre catalogue de produits et services" : `${articles.length} produit${articles.length > 1 ? "s" : ""}`}{levels.size > 0 ? ` · stock valorisé ${formatXaf(stockValue)}` : ""}</p>
         </div>
         <div className="actions">
           <ImportCsv kind="articles" />
@@ -85,9 +103,12 @@ export function Articles() {
               Commander{lowCount > 0 ? ` (${lowCount} en stock bas)` : ""}
             </button>
           )}
-          <button className="primary" onClick={() => openForm("new")}>Nouvel article</button>
+          {can.manageCompany(session.user.role) && <button className="ghost" aria-expanded={editDomains} onClick={() => setEditDomains((o) => !o)}>Domaines</button>}
+          <button className="primary" onClick={() => openForm("new")}>Nouveau produit</button>
         </div>
       </div>
+
+      {editDomains && <DomainsEditor domains={domains} onClose={() => setEditDomains(false)} />}
 
       {editing && (
         <form className="card form-grid" onSubmit={save} key={editing === "new" ? "new" : editing.id}>
@@ -97,7 +118,22 @@ export function Articles() {
             Type
             <select name="kind" value={kind} onChange={(e) => setKind(e.target.value)}>
               <option value="service">Service</option>
-              <option value="product">Produit</option>
+              <option value="product">Bien matériel (stock)</option>
+            </select>
+          </label>
+          <label>
+            Domaine d'activité
+            <select name="domain" defaultValue={v("domain")}>
+              <option value="">Non classé</option>
+              {[...domains, ...(v("domain") && !domains.includes(v("domain")) ? [v("domain")] : [])].map((d) => <option key={d} value={d}>{d}</option>)}
+            </select>
+          </label>
+          <label>
+            Formule
+            <select name="offer" defaultValue={v("offer")}>
+              <option value="">Non précisée</option>
+              <option value="annual">{OFFER_LABELS.annual}</option>
+              <option value="one_off">{OFFER_LABELS.one_off}</option>
             </select>
           </label>
           <label>
@@ -116,7 +152,7 @@ export function Articles() {
           <div className="form-actions">
             {editing !== "new" && (
               <button type="button" className="ghost danger" onClick={async () => {
-                if (confirm("Supprimer cet article du catalogue ?")) {
+                if (confirm("Supprimer ce produit du catalogue ? Les devis et factures qui l'utilisent ne changent pas.")) {
                   await db.remove("articles", editing.id);
                   setEditing(null);
                 }
@@ -136,9 +172,22 @@ export function Articles() {
       )}
 
       <div className="toolbar">
-        <input type="search" placeholder="Désignation, référence ou description" value={query} onChange={(e) => setQuery(e.target.value)} aria-label="Rechercher un article" />
+        <input type="search" placeholder="Désignation, référence ou description" value={query} onChange={(e) => setQuery(e.target.value)} aria-label="Rechercher un produit" />
+        <div className="segmented" role="group" aria-label="Filtrer par formule">
+          <button className={!offer ? "active" : ""} aria-pressed={!offer} onClick={() => setOffer("")}>Tous</button>
+          {(["annual", "one_off"] as Offer[]).map((o) => (
+            <button key={o} className={offer === o ? "active" : ""} aria-pressed={offer === o} onClick={() => setOffer(offer === o ? "" : o)}>
+              {OFFER_PLURAL[o]}{countOffer(o) > 0 && <span className="seg-count">{countOffer(o)}</span>}
+            </button>
+          ))}
+        </div>
+        <select value={domain} onChange={(e) => setDomain(e.target.value)} aria-label="Filtrer par domaine d'activité">
+          <option value="">Tous les domaines</option>
+          {filterDomains.map((d) => <option key={d} value={d}>{d}</option>)}
+          <option value="-">Non classés</option>
+        </select>
         {levels.size > 0 && (
-          <div className="segmented" role="group" aria-label="Filtrer les articles">
+          <div className="segmented" role="group" aria-label="Filtrer par stock">
             <button className={!lowOnly ? "active" : ""} aria-pressed={!lowOnly} onClick={() => setLowOnly(false)}>Tous</button>
             <button className={lowOnly ? "active" : ""} aria-pressed={lowOnly} onClick={() => setLowOnly(true)}>
               Stock bas{lowCount > 0 && <span className="seg-count">{lowCount}</span>}
@@ -148,17 +197,18 @@ export function Articles() {
       </div>
 
       {rows.length === 0 ? (
-        <p className="empty">{articles.length === 0 ? "Catalogue vide. Ajoutez vos produits et services pour les retrouver dans les factures." : "Aucun résultat."}</p>
+        <p className="empty">{articles.length === 0 ? "Catalogue vide. Ajoutez vos produits et services pour les retrouver dans les devis et les factures." : "Aucun résultat."}</p>
       ) : (
         <div className="card table-wrap">
           <table>
-            <thead><tr><th>Référence</th><th>Désignation</th><th>Type</th><th className="right">Prix HT</th><th className="right">Marge</th>{levels.size > 0 && <th className="right">Stock</th>}<th className="right">TVA</th><th className="col-action"><span className="sr-only">Actions</span></th></tr></thead>
+            <thead><tr><th>Référence</th><th>Désignation</th><th>Domaine</th><th>Formule</th><th className="right">Prix HT</th><th className="right">Marge</th>{levels.size > 0 && <th className="right">Stock</th>}<th className="right">TVA</th><th className="col-action"><span className="sr-only">Actions</span></th></tr></thead>
             <tbody>
               {shown.map((a) => (
                 <tr key={a.id}>
                   <td className="mono">{text(a.data.ref)}</td>
                   <td>{text(a.data.label)}{a.data.unit ? <span className="muted"> / {text(a.data.unit)}</span> : null}{a.data.description ? <div className="art-desc muted small">{text(a.data.description)}</div> : null}</td>
-                  <td>{a.data.kind === "product" ? "Produit" : "Service"}</td>
+                  <td>{text(a.data.domain) || <span className="muted">—</span>}</td>
+                  <td>{offerOf(a.data) ? <span className={`badge${offerOf(a.data) === "annual" ? " info" : ""}`}>{OFFER_LABELS[offerOf(a.data) as Offer]}</span> : <span className="muted">—</span>}</td>
                   <td className="right mono">{formatXaf(Number(a.data.price ?? 0))}</td>
                   <td className="right mono">{marginLabel(a)}</td>
                   {levels.size > 0 && <td className="right c-stock">{(() => {
@@ -181,6 +231,34 @@ export function Articles() {
         </div>
       )}
     </section>
+  );
+}
+
+/** Liste des domaines d'activité de l'entreprise (direction), une ligne par domaine. */
+function DomainsEditor({ domains, onClose }: { domains: string[]; onClose: () => void }) {
+  const { db } = useApp();
+  const [value, setValue] = useState(domains.join("\n"));
+  const [error, setError] = useState<string | null>(null);
+  async function submit(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const list = parseDomains(value);
+    if (list.length === 0) return setError("Indiquez au moins un domaine.");
+    await db.write("settings", "company", { product_domains: list });
+    onClose();
+  }
+  return (
+    <form className="card form-grid" onSubmit={submit} aria-label="Domaines d'activité">
+      <label className="wide">
+        Domaines d'activité, un par ligne
+        <textarea rows={Math.min(10, Math.max(4, domains.length + 1))} value={value} onChange={(e) => setValue(e.target.value)} />
+      </label>
+      <p className="wide hint">Retirer un domaine de la liste ne modifie pas les produits qui le portent : ils restent retrouvables avec le filtre.</p>
+      {error && <p className="error wide" role="alert">{error}</p>}
+      <div className="form-actions">
+        <button type="button" className="ghost" onClick={onClose}>Annuler</button>
+        <button className="primary">Enregistrer</button>
+      </div>
+    </form>
   );
 }
 

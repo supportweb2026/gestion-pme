@@ -60,8 +60,8 @@ async function newClient(name) {
   await page.getByRole("button", { name: "Enregistrer" }).click();
 }
 async function newArticle(label, price, kind, cost) {
-  await nav("Articles");
-  await page.getByRole("button", { name: "Nouvel article" }).click();
+  await nav("Produits");
+  await page.getByRole("button", { name: "Nouveau produit" }).click();
   await page.getByLabel("Désignation").fill(label);
   await page.getByLabel("Type").selectOption(kind);
   await page.getByLabel("Prix unitaire HT (FCFA)").fill(String(price));

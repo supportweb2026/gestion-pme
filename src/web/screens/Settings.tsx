@@ -340,7 +340,7 @@ function DataExport() {
         <h3>Sauvegarde des données</h3>
         <button onClick={download} disabled={busy}>{busy ? "Préparation…" : "Exporter toutes les données"}</button>
       </div>
-      <p className="muted small">Fichier JSON contenant clients, articles, documents, paiements, dépenses, projets et réglages de l'entreprise (sans mots de passe ni justificatifs). Vos données vous appartiennent : conservez une copie régulièrement.</p>
+      <p className="muted small">Fichier JSON contenant clients, produits, documents, paiements, dépenses, projets et réglages de l'entreprise (sans mots de passe ni justificatifs). Vos données vous appartiennent : conservez une copie régulièrement.</p>
       {error && <p className="error">{error}</p>}
     </div>
   );
