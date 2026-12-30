@@ -75,8 +75,8 @@ try {
   await page.getByLabel("Raison sociale").fill("Total Gabon");
   await page.getByLabel("Ville").fill("Port-Gentil");
   await page.getByRole("button", { name: "Enregistrer" }).click();
-  await nav("Articles");
-  await page.getByRole("button", { name: "Nouvel article" }).click();
+  await nav("Produits");
+  await page.getByRole("button", { name: "Nouveau produit" }).click();
   await page.getByLabel("Désignation").fill("Audit informatique");
   await page.getByLabel("Prix unitaire HT (FCFA)").fill("150000");
   await page.getByRole("button", { name: "Enregistrer" }).click();
@@ -99,7 +99,7 @@ try {
   await logout();
   await login("admin@sodepsi.ga", "motdepasse1");
   await waitSynced();
-  await nav("Articles");
+  await nav("Produits");
   await page.getByRole("cell", { name: "Audit informatique" }).waitFor({ timeout: 15_000 });
   await nav("Clients");
   await page.getByText("Total Gabon").first().waitFor({ timeout: 15_000 });
@@ -116,7 +116,7 @@ try {
   });
   await page.reload();
   await waitSynced();
-  await nav("Articles");
+  await nav("Produits");
   await page.getByRole("cell", { name: "Audit informatique" }).waitFor({ timeout: 15_000 });
 
   if (errors.length) throw new Error(`erreurs de page : ${errors.join(" | ")}`);

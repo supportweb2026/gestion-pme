@@ -3,6 +3,8 @@ import type { SubscriptionInfo } from "./plans.ts";
 import { QUOTE_SERIES } from "./documents.ts";
 import { checkSignature } from "./signature.ts";
 import { checkProjectChange, checkProjectPermission, COMPANY_COST_ID, type ProjectContext } from "./projectRules.ts";
+import { canReadSales, checkSalesPermission, type ReadScope, type SalesContext } from "./sales.ts";
+import { checkTaxItem } from "./dashboard.ts";
 
 /** Tables synchronisées entre appareils. */
 export const SYNC_TABLES = [
@@ -22,6 +24,8 @@ export const SYNC_TABLES = [
   "task_categories", "task_comments", "attachments", "task_events",
   // Projets, lot 6 : points de vigilance (sans montant, lus par tous, signalés par tous).
   "watch_points",
+  // Force de vente : fiches agents (RH et objectifs), lues par la direction et l'agent concerné.
+  "agents",
 ] as const;
 export type SyncTable = (typeof SYNC_TABLES)[number];
 
@@ -81,11 +85,12 @@ export function isDeleted(record: SyncRecord | null | undefined): boolean {
  * devis envoyé), leur contenu est figé : seuls certains champs de suivi bougent.
  */
 export const NUMBERED_DOCS = {
-  invoices: { numberedStatus: "validated", series: "FA", afterNumbering: ["sent_at", "paid_amount", "payment_status", "reminded_at", "reminders", "efact_number", "efact_status", "recurrence", "recurrence_next"] },
-  credit_notes: { numberedStatus: "validated", series: "AV", afterNumbering: ["sent_at"] },
+  invoices: { numberedStatus: "validated", series: "FA", afterNumbering: ["sent_at", "paid_amount", "payment_status", "reminded_at", "reminders", "efact_number", "efact_status", "recurrence", "recurrence_next", "agent_id"] },
+  // `agent_id` : attribution commerciale (vendeur), ni imprimée ni comptable ; réattribuable par la direction commerciale.
+  credit_notes: { numberedStatus: "validated", series: "AV", afterNumbering: ["sent_at", "agent_id"] },
   // `project_id` : rattachement analytique d'un devis envoyé au projet qu'il lance (RG3.2) ;
   // ni imprimé ni comptable, il ne passe que de vide à une valeur (voir projectRules.ts).
-  quotes: { numberedStatus: "sent", series: "DV", afterNumbering: ["status", "invoice_id", "sent_at", "decided_at", "project_id", "signature", "sign_token"] },
+  quotes: { numberedStatus: "sent", series: "DV", afterNumbering: ["status", "invoice_id", "sent_at", "decided_at", "project_id", "signature", "sign_token", "agent_id"] },
 } as const;
 
 /** Références qu'une nouvelle reprise d'historique peut ajouter à un document déjà repris (jamais remplacer). */
@@ -178,6 +183,10 @@ const WRITABLE: Record<string, readonly string[] | "all"> = {
   sales: ["clients", "articles", "quotes", "invoices", "credit_notes", "payments", "expenses", "projects", "tasks", "time_entries",
     "project_finance", "project_members", "stock_moves", "purchase_orders", "project_stages",
     "project_decisions", "budget_lines", "task_comments", "attachments", "task_events", "watch_points"],
+  // Directeur commercial : comme le commercial, plus les fiches agents de son équipe.
+  sales_manager: ["clients", "articles", "quotes", "invoices", "credit_notes", "payments", "expenses", "projects", "tasks", "time_entries",
+    "project_finance", "project_members", "stock_moves", "purchase_orders", "project_stages",
+    "project_decisions", "budget_lines", "task_comments", "attachments", "task_events", "watch_points", "agents"],
   project_manager: ["clients", "quotes", "invoices", "payments", "expenses", "projects", "tasks", "time_entries",
     "project_finance", "project_members", "project_stages",
     "project_decisions", "budget_lines", "task_comments", "attachments", "task_events", "watch_points"],
@@ -196,9 +205,11 @@ export interface Actor {
  * Droits et clôture, vérifiés par le serveur (et utilisables par l'appareil).
  * `closedUntil` : dernière date clôturée (AAAA-MM-JJ), ou vide.
  */
-export function checkPermission(actor: Actor, existing: SyncRecord | null, change: Change, closedUntil = "", ctx?: ProjectContext): string | null {
+export function checkPermission(actor: Actor, existing: SyncRecord | null, change: Change, closedUntil = "", ctx?: ProjectContext, sales?: SalesContext): string | null {
   const writable = WRITABLE[actor.role] ?? [];
   if (writable !== "all" && !writable.includes(change.tbl)) return "votre rôle ne permet pas cette modification";
+  const salesReason = checkSalesPermission(actor.role, existing, change, sales);
+  if (salesReason) return salesReason;
 
   if (isDocTable(change.tbl) && isHistoryImport(change.patch) && !["admin", "director"].includes(actor.role)) {
     return "reprise d'historique réservée à la direction";
@@ -212,7 +223,12 @@ export function checkPermission(actor: Actor, existing: SyncRecord | null, chang
   }
   if (change.tbl === "settings") {
     if ("closed_until" in change.patch && !["admin", "accountant"].includes(actor.role)) return "clôture réservée au comptable et à l'administrateur";
-    const other = Object.keys(change.patch).filter((k) => k !== "closed_until");
+    if ("tax_calendar" in change.patch) {
+      if (!["admin", "director", "accountant"].includes(actor.role)) return "calendrier fiscal réservé à la direction et au comptable";
+      const cal = change.patch.tax_calendar;
+      if (!Array.isArray(cal) || cal.length > 40 || cal.some((it) => typeof checkTaxItem(it) === "string")) return "calendrier fiscal invalide";
+    }
+    const other = Object.keys(change.patch).filter((k) => k !== "closed_until" && k !== "tax_calendar");
     if (other.length && !["admin", "director"].includes(actor.role)) return "réglages réservés à la direction";
   }
   if (change.tbl === "expenses") {
@@ -241,7 +257,8 @@ export function checkPermission(actor: Actor, existing: SyncRecord | null, chang
   }
 
   if (closedUntil && DATED_TABLES.has(change.tbl)) {
-    const onlyTracking = Object.keys(change.patch).every((k) => k === "sent_at" || (IMPORT_COMPLEMENT_FIELDS as readonly string[]).includes(k));
+    // Envoi, compléments de reprise et attribution commerciale ne touchent pas la comptabilité.
+    const onlyTracking = Object.keys(change.patch).every((k) => k === "sent_at" || k === "agent_id" || (IMPORT_COMPLEMENT_FIELDS as readonly string[]).includes(k));
     const before = typeof existing?.data.date === "string" ? existing.data.date : "";
     const after = typeof change.patch.date === "string" ? change.patch.date : before;
     if (!onlyTracking && ((before && before <= closedUntil) || (after && after <= closedUntil))) {
@@ -273,8 +290,10 @@ const READABLE: Record<string, readonly string[] | "all"> = {
   admin: "all",
   director: "all",
   accountant: "all",
-  project_manager: SYNC_TABLES.filter((t) => t !== "journal_entries"),
+  project_manager: SYNC_TABLES.filter((t) => t !== "journal_entries" && t !== "agents"),
+  // Agent commercial : ses propres ventes et sa fiche seulement (canReadSales).
   sales: SYNC_TABLES.filter((t) => t !== "journal_entries"),
+  sales_manager: SYNC_TABLES.filter((t) => t !== "journal_entries"),
   // Aucune table de montants (project_finance, cost_rates, budget_lines) ; les anciens champs
   // de montant de `projects` sont retirés à l'envoi (redactPatch).
   employee: ["settings", "projects", "tasks", "time_entries", "expenses", "team_members", "project_members", "project_stages", "project_decisions",
@@ -291,9 +310,10 @@ const OWN_ONLY: Record<string, readonly string[]> = {
  */
 const COST_RATES_ALL = ["admin", "director", "accountant"];
 
-export function canRead(actor: Actor, tbl: string, owner: unknown, rowId?: string): boolean {
+export function canRead(actor: Actor, tbl: string, owner: unknown, rowId?: string, scope?: ReadScope): boolean {
   const readable = READABLE[actor.role] ?? [];
   if (readable !== "all" && !readable.includes(tbl)) return false;
+  if (!canReadSales(actor, tbl, owner, scope)) return false;
   if (tbl === "cost_rates" && !COST_RATES_ALL.includes(actor.role)) return rowId === COMPANY_COST_ID;
   if ((OWN_ONLY[actor.role] ?? []).includes(tbl)) return owner === actor.userId;
   return true;

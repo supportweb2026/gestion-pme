@@ -2,6 +2,7 @@ import { createContext, useContext, useEffect, useState } from "react";
 import type { LocalDb } from "./local/db.ts";
 import type { SyncEngine, SyncStatus } from "./local/sync.ts";
 import type { SyncRecord, SyncTable } from "../shared/sync.ts";
+import { isSalesLead, manageAgents } from "../shared/sales.ts";
 
 export interface Session {
   token: string;
@@ -59,7 +60,7 @@ export function useSyncStatus(): SyncStatus {
 export type Tab =
   | "dashboard" | "gains" | "quotes" | "orders" | "deliveries" | "invoices" | "deposits" | "recurring" | "credit_notes"
   | "payments" | "reminders" | "expenses"
-  | "clients" | "articles" | "my_day" | "projects" | "accounting" | "settings" | "platform";
+  | "clients" | "articles" | "agents" | "my_day" | "projects" | "accounting" | "settings" | "platform";
 
 export const TAB_LABELS: Record<Tab, string> = {
   dashboard: "Tableau de bord",
@@ -75,7 +76,8 @@ export const TAB_LABELS: Record<Tab, string> = {
   reminders: "Relances",
   expenses: "Dépenses",
   clients: "Clients",
-  articles: "Articles",
+  articles: "Produits",
+  agents: "Agents",
   my_day: "Ma journée",
   projects: "Projets",
   accounting: "Comptabilité",
@@ -102,12 +104,15 @@ const previewAll = (() => {
 export const COMING_SOON: Partial<Record<Tab, { title: string; points: string[] }>> = previewAll ? {} : COMING_SOON_MODULES;
 
 /** Écrans visibles selon le rôle (les droits sont aussi vérifiés côté serveur au fil des lots). */
-const ALL: Tab[] = ["dashboard", "gains", "quotes", "invoices", "credit_notes", "my_day", "projects", "expenses", "clients", "articles", "accounting", "settings"];
+const ALL: Tab[] = ["dashboard", "gains", "quotes", "invoices", "credit_notes", "my_day", "projects", "expenses", "clients", "articles", "agents", "accounting", "settings"];
 export const TABS_BY_ROLE: Record<string, Tab[]> = {
   admin: ALL,
   director: ALL,
-  accountant: ["dashboard", "gains", "accounting", "invoices", "credit_notes", "quotes", "my_day", "projects", "expenses", "clients", "articles", "settings"],
-  sales: ["dashboard", "gains", "quotes", "invoices", "my_day", "projects", "clients", "articles", "expenses", "settings"],
+  accountant: ["dashboard", "gains", "accounting", "invoices", "credit_notes", "quotes", "my_day", "projects", "expenses", "clients", "articles", "agents", "settings"],
+  // Directeur commercial : ventes de son équipe, répartition des clients, fiches agents.
+  sales_manager: ["dashboard", "gains", "quotes", "invoices", "credit_notes", "my_day", "projects", "clients", "articles", "agents", "expenses", "settings"],
+  // Agent : ses propres ventes (filtrées par le serveur) et sa fiche.
+  sales: ["dashboard", "gains", "quotes", "invoices", "my_day", "projects", "clients", "articles", "agents", "expenses", "settings"],
   project_manager: ["dashboard", "my_day", "projects", "quotes", "invoices", "expenses", "clients", "settings"],
   // « Ma journée » est le premier écran de l'employé (CA1.1).
   employee: ["my_day", "projects", "expenses", "settings"],
@@ -128,7 +133,11 @@ export const can = {
   manageCompany: (role: string) => ["admin", "director"].includes(role),
   manageUsers: (role: string) => role === "admin",
   keepBooks: (role: string) => ["admin", "accountant"].includes(role),
-  manageProjects: (role: string) => ["admin", "director", "accountant", "sales", "project_manager"].includes(role),
+  manageProjects: (role: string) => ["admin", "director", "accountant", "sales_manager", "sales", "project_manager"].includes(role),
+  /** Répartit clients et ventes entre les agents (chef de marque, attribution). */
+  leadSales: isSalesLead,
+  /** Fiches agents : création et modification (données RH comprises). */
+  manageAgents,
   /** Annuaire d'équipe et coûts horaires par personne. */
   manageTeam: (role: string) => ["admin", "director"].includes(role),
   /** Coût horaire de chaque personne (révèle les salaires, arbitrage 2). */
@@ -141,7 +150,8 @@ export const ROLE_LABELS: Record<string, string> = {
   admin: "Administrateur",
   director: "Directeur",
   accountant: "Comptable",
-  sales: "Commercial",
+  sales_manager: "Directeur commercial",
+  sales: "Agent commercial",
   project_manager: "Chef de projet",
   employee: "Employé",
 };

@@ -45,7 +45,7 @@ export function PurchaseOrderForm({ articles, levels, preset, onClose }: {
     const f = Object.fromEntries(new FormData(e.currentTarget)) as Record<string, string>;
     const clean = lines.filter((l) => l.articleId && l.qty > 0);
     if (!f.supplier.trim()) return setError("Indiquez le fournisseur.");
-    if (clean.length === 0) return setError("Ajoutez au moins un article avec une quantité.");
+    if (clean.length === 0) return setError("Ajoutez au moins un produit avec une quantité.");
     const date = f.date || today();
     await db.write("purchase_orders", db.newId("cf"), {
       reference: nextReference(orders, date), supplier: f.supplier.trim(), supplier_phone: f.supplier_phone.trim(), date,
@@ -67,12 +67,12 @@ export function PurchaseOrderForm({ articles, levels, preset, onClose }: {
       </div>
       <div className="lines-wrap">
         <table className="lines purchase-lines">
-          <thead><tr><th>Article</th><th className="num right">En stock</th><th className="num right">À commander</th><th className="num right">Coût unitaire HT</th><th className="right">Montant HT</th><th><span className="sr-only">Retirer</span></th></tr></thead>
+          <thead><tr><th>Produit</th><th className="num right">En stock</th><th className="num right">À commander</th><th className="num right">Coût unitaire HT</th><th className="right">Montant HT</th><th><span className="sr-only">Retirer</span></th></tr></thead>
           <tbody>
             {lines.map((l, i) => (
               <tr key={i}>
                 <td>
-                  <select aria-label="Article commandé" value={l.articleId} onChange={(e) => {
+                  <select aria-label="Produit commandé" value={l.articleId} onChange={(e) => {
                     const a = tracked.find((x) => x.id === e.target.value);
                     if (a) update(i, lineFor(a));
                   }}>
@@ -97,7 +97,7 @@ export function PurchaseOrderForm({ articles, levels, preset, onClose }: {
         <button type="button" className="ghost add-line" disabled={tracked.length === 0} onClick={() => {
           const next = tracked.find((a) => !lines.some((l) => l.articleId === a.id)) ?? tracked[0];
           if (next) setLines((ls) => [...ls, lineFor(next)]);
-        }}>+ Ajouter un article</button>
+        }}>+ Ajouter un produit</button>
         <span className="purchase-total">Total HT <b className="mono" data-testid="order-total">{formatXaf(orderTotal(lines))}</b></span>
       </div>
       <label>Note pour le fournisseur<input name="notes" placeholder="Facultatif" /></label>

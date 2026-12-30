@@ -3,10 +3,11 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import worker from "../src/worker/index.ts";
 import { createLocalD1 } from "../dev/d1-local.ts";
+import { createLocalR2 } from "../dev/r2-local.ts";
 import { HlcClock } from "../src/shared/hlc.ts";
 import { DATA_EPOCH, type Change, type SyncResponse } from "../src/shared/sync.ts";
 
-const env = { DB: createLocalD1(":memory:", join(import.meta.dirname, "..", "migrations")), FILES: createLocalD1(":memory:"), JWT_SECRET: "test-secret-0123456789-0123456789-abc" };
+const env = { DB: createLocalD1(":memory:", join(import.meta.dirname, "..", "migrations")), FILES: createLocalR2(), JWT_SECRET: "test-secret-0123456789-0123456789-abc" };
 
 async function call(path: string, body?: unknown, token?: string) {
   const res = await worker.fetch(

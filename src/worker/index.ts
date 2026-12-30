@@ -3,12 +3,14 @@
  * servi gratuitement par les « static assets » configurés dans wrangler.jsonc.
  */
 import type { D1PreparedStatement, Env } from "./d1.ts";
+import { checkCandidates, DAILY_AI_REQUESTS, DRAFT_SCHEMA, MAX_HISTORY, MAX_MESSAGE, QUOTE_ROLES, sanitizeDraft, systemPrompt, wireToDraft } from "../shared/quoteAssistant.ts";
 import { hashPassword, signToken, verifyPassword, verifyToken, type Session } from "./auth.ts";
 import {
   applyChange, canRead, checkChange, checkPermission, DATA_EPOCH, MAX_PULL, MAX_PUSH,
   type Change, type SyncRecord, type SyncRequest, type SyncResponse,
 } from "../shared/sync.ts";
 import { redactPatch, redactRecord, type ProjectContext } from "../shared/projectRules.ts";
+import { ATTRIBUTED_DOCS, isSalesLead, SOURCE_LINKS, type SalesContext } from "../shared/sales.ts";
 import { taskEventsOf } from "../shared/projectBoard.ts";
 import { decodeHlc, encodeHlc } from "../shared/hlc.ts";
 import { allows, API_TOKEN_RE, parseScopes, type ApiScopes } from "../shared/apiKeys.ts";
@@ -25,7 +27,7 @@ const NUMBER_BLOCK_SIZE = 50;
 const MAX_CLOCK_AHEAD_MS = 24 * 3600 * 1000;
 /** Mot de passe minimal. */
 const MIN_PASSWORD = 8;
-const ROLES = ["admin", "director", "accountant", "sales", "project_manager", "employee"];
+const ROLES = ["admin", "director", "accountant", "sales_manager", "sales", "project_manager", "employee"];
 /** Secret de signature des sessions : obligatoire, au moins 32 caractères. */
 function secret(env: Env): string {
   const s = env.JWT_SECRET;
@@ -437,6 +439,61 @@ async function loadProjectContext(env: Env, companyId: string, incoming: Change[
   };
 }
 
+/** Fiches agents rattachées à un compte (vivantes). */
+async function agentsOfUser(env: Env, companyId: string, userId: string): Promise<Set<string>> {
+  const { results } = await env.DB.prepare(
+    `SELECT id FROM records WHERE company_id = ? AND tbl = 'agents' AND json_extract(data, '$.user_id') = ? AND json_extract(data, '$._deleted') IS NOT 1`,
+  ).bind(companyId, userId).all<{ id: string }>();
+  return new Set(results.map((r) => r.id));
+}
+
+/**
+ * Clients et documents d'origine nécessaires pour vérifier une attribution posée par un
+ * rôle autre que la direction commerciale (voir checkSalesPermission).
+ */
+async function loadSalesContext(env: Env, companyId: string, role: string, incoming: Change[], records: Map<string, SyncRecord | null>): Promise<SalesContext | undefined> {
+  if (isSalesLead(role)) return undefined;
+  const keys = new Set<string>();
+  for (const c of incoming) {
+    if (!(ATTRIBUTED_DOCS as readonly string[]).includes(c.tbl) || !("agent_id" in c.patch)) continue;
+    const existing = records.get(`${c.tbl}/${c.row}`) ?? null;
+    const clientId = c.patch.client_id ?? existing?.data.client_id;
+    if (typeof clientId === "string" && clientId) keys.add(`clients/${clientId}`);
+    for (const [field, tbl] of SOURCE_LINKS) {
+      const id = c.patch[field] ?? existing?.data[field];
+      if (typeof id === "string" && id) keys.add(`${tbl}/${id}`);
+    }
+  }
+  const loaded = new Map<string, SyncRecord>();
+  if (keys.size) {
+    const { results } = await env.DB.prepare(
+      `SELECT r.tbl, r.id, r.data, r.clocks FROM records r
+       JOIN (SELECT substr(value, 1, instr(value, '/') - 1) AS tbl, substr(value, instr(value, '/') + 1) AS id FROM json_each(?)) k
+         ON r.tbl = k.tbl AND r.id = k.id
+       WHERE r.company_id = ?`,
+    ).bind(JSON.stringify([...keys]), companyId).all<{ tbl: string; id: string; data: string; clocks: string }>();
+    for (const r of results) loaded.set(`${r.tbl}/${r.id}`, parseRecord(r)!);
+  }
+  // Un client ou un devis créé dans le même envoi compte aussi.
+  const current = (key: string) => (records.has(key) ? records.get(key) : loaded.get(key)) ?? null;
+  const agentOf = (key: string) => {
+    const r = current(key);
+    return r && !r.data._deleted && typeof r.data.agent_id === "string" ? r.data.agent_id : "";
+  };
+  return { clientAgent: (id) => agentOf(`clients/${id}`), docAgent: (tbl, id) => agentOf(`${tbl}/${id}`) };
+}
+
+/**
+ * Visibilité, pour un agent commercial, d'une ligne renvoyée après un refus. Règle prudente :
+ * seules la ligne qu'il a créée et sa propre fiche lui reviennent ; sinon rien n'est renvoyé
+ * (l'appareil garde sa copie, sans rien apprendre de plus).
+ */
+function salesReadScope(userId: string) {
+  const reader = { userId, role: "sales" };
+  return (tbl: string, rec: SyncRecord): boolean =>
+    canRead(reader, tbl, rec.data.created_by, rec.id, { seller: null, agentUser: tbl === "agents" ? String(rec.data.user_id ?? "") : null });
+}
+
 /**
  * Applique un lot de modifications (appareil ou API) : idempotence, règles de droits,
  * fusion champ par champ, puis écriture en une transaction.
@@ -468,6 +525,9 @@ export async function applyIncoming(env: Env, s: Pick<Session, "sub" | "cid" | "
   const closedUntil = settingsRow?.closed ?? "";
   const actor = { userId: s.sub, role: s.role };
   const ctx = await loadProjectContext(env, s.cid, incoming, records);
+  const salesCtx = await loadSalesContext(env, s.cid, s.role, incoming, records);
+  // Ce que ce compte peut relire : une ligne refusée n'est renvoyée que s'il a le droit de la voir.
+  const readScope = s.role === "sales" ? salesReadScope(s.sub) : null;
 
   const statements: D1PreparedStatement[] = [];
   const history: Change[] = [];
@@ -481,12 +541,13 @@ export async function applyIncoming(env: Env, s: Pick<Session, "sub" | "cid" | "
     }
     const key = `${c.tbl}/${c.row}`;
     const existing = records.get(key) ?? null;
-    let reason = c.device !== s.dev ? "appareil incohérent" : checkChange(existing, c) ?? checkPermission(actor, existing, c, closedUntil, ctx);
+    let reason = c.device !== s.dev ? "appareil incohérent" : checkChange(existing, c) ?? checkPermission(actor, existing, c, closedUntil, ctx, salesCtx);
     if (!reason && decodeHlc(c.hlc).ms > Date.now() + MAX_CLOCK_AHEAD_MS) {
       reason = "horloge de l'appareil trop en avance : corrigez la date du téléphone";
     }
     if (reason) {
-      rejected.push({ id: c.id, reason, record: redactRecord(actor, existing) });
+      const visible = !readScope || !existing || readScope(c.tbl, existing);
+      rejected.push({ id: c.id, reason, record: visible ? redactRecord(actor, existing) : null });
       continue;
     }
     // Projets, lot 5 : une tâche modifiée par l'API ou le connecteur garde son historique, comme
@@ -552,20 +613,38 @@ async function handleSync(req: Request, env: Env, s: Session, company: Company) 
 
   // Réception : modifications postérieures au curseur, hors celles de cet appareil
   // (sauf rechargement complet de la copie locale, voir SyncRequest.echo), limitées à ce que le rôle de l'utilisateur peut voir.
+  // Agent commercial : chaque ligne de vente porte son vendeur (document, sinon chef de marque
+  // du client ; facture d'origine pour un encaissement), calculé sur l'état courant.
+  const salesAgent = s.role === "sales";
   const { results } = await env.DB.prepare(
-    `SELECT c.seq, c.op_id, c.device_id, c.tbl, c.row_id, c.patch, c.hlc,
+    salesAgent
+      ? `SELECT c.seq, c.op_id, c.device_id, c.tbl, c.row_id, c.patch, c.hlc,
+            json_extract(r.data, '$.created_by') AS owner,
+            json_extract(r.data, '$.user_id') AS agent_user,
+            CASE WHEN c.tbl = 'payments'
+              THEN COALESCE(NULLIF(json_extract(inv.data, '$.agent_id'), ''), json_extract(icl.data, '$.agent_id'))
+              ELSE COALESCE(NULLIF(json_extract(r.data, '$.agent_id'), ''), json_extract(cl.data, '$.agent_id')) END AS seller
+     FROM changes c
+     LEFT JOIN records r ON r.company_id = c.company_id AND r.tbl = c.tbl AND r.id = c.row_id
+     LEFT JOIN records cl ON c.tbl IN ('quotes', 'invoices', 'credit_notes') AND cl.company_id = c.company_id AND cl.tbl = 'clients' AND cl.id = json_extract(r.data, '$.client_id')
+     LEFT JOIN records inv ON c.tbl = 'payments' AND inv.company_id = c.company_id AND inv.tbl = 'invoices' AND inv.id = json_extract(r.data, '$.invoice_id')
+     LEFT JOIN records icl ON c.tbl = 'payments' AND icl.company_id = c.company_id AND icl.tbl = 'clients' AND icl.id = json_extract(inv.data, '$.client_id')
+     WHERE c.company_id = ? AND c.seq > ? ORDER BY c.seq LIMIT ?`
+      : `SELECT c.seq, c.op_id, c.device_id, c.tbl, c.row_id, c.patch, c.hlc,
             json_extract(r.data, '$.created_by') AS owner
      FROM changes c
      LEFT JOIN records r ON r.company_id = c.company_id AND r.tbl = c.tbl AND r.id = c.row_id
      WHERE c.company_id = ? AND c.seq > ? ORDER BY c.seq LIMIT ?`,
-  ).bind(s.cid, since, MAX_PULL + 1).all<{ seq: number; op_id: string; device_id: string; tbl: string; row_id: string; patch: string; hlc: string; owner: string | null }>();
+  ).bind(s.cid, since, MAX_PULL + 1).all<{ seq: number; op_id: string; device_id: string; tbl: string; row_id: string; patch: string; hlc: string; owner: string | null; seller?: string | null; agent_user?: string | null }>();
   const more = results.length > MAX_PULL;
   const page = more ? results.slice(0, MAX_PULL) : results;
   const reader = { userId: s.sub, role: s.role };
+  const myAgents = salesAgent ? await agentsOfUser(env, s.cid, s.sub) : undefined;
   // Les montants sont retirés de tout l'historique rejoué (redactPatch, lot 1 Projets).
   const changes: Change[] = [];
   for (const r of page) {
-    if ((!echo && r.device_id === s.dev) || !canRead(reader, r.tbl, r.owner, r.row_id)) continue;
+    const scope = salesAgent ? { seller: r.seller ?? null, myAgents, agentUser: r.tbl === "agents" ? r.agent_user ?? null : null } : undefined;
+    if ((!echo && r.device_id === s.dev) || !canRead(reader, r.tbl, r.owner, r.row_id, scope)) continue;
     const patch = redactPatch(reader, r.tbl, JSON.parse(r.patch));
     if (patch) changes.push({ id: r.op_id, tbl: r.tbl as Change["tbl"], row: r.row_id, patch, hlc: r.hlc, device: r.device_id });
   }
@@ -722,54 +801,34 @@ async function handlePlatform(req: Request, env: Env, s: Session, path: string) 
 /** Taille maximale d'un justificatif (après compression sur l'appareil). */
 const MAX_FILE_BYTES = 1_400_000;
 const FILE_TYPES = ["image/jpeg", "image/png", "image/webp", "application/pdf"];
-let filesReady = false;
 
-/** Crée la table des fichiers au premier usage : aucune migration à lancer à la main. */
-async function filesDb(env: Env) {
+/** Stockage des fichiers : un objet R2 par fichier, rangé sous l'entreprise. */
+function filesStore(env: Env) {
   if (!env.FILES) throw new HttpError(503, "stockage des justificatifs non configuré");
-  if (!filesReady) {
-    await env.FILES.prepare(
-      `CREATE TABLE IF NOT EXISTS files (
-         company_id TEXT NOT NULL, id TEXT NOT NULL, mime TEXT NOT NULL, size INTEGER NOT NULL,
-         data TEXT NOT NULL, created_by TEXT NOT NULL, created_at TEXT NOT NULL,
-         PRIMARY KEY (company_id, id))`,
-    ).run();
-    filesReady = true;
-  }
   return env.FILES;
-}
-
-function toBase64(bytes: Uint8Array): string {
-  let s = "";
-  for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-  return btoa(s);
-}
-
-function fromBase64(b64: string): Uint8Array<ArrayBuffer> {
-  const bin = atob(b64);
-  const out = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
-  return out;
 }
 
 async function handleFile(req: Request, env: Env, s: Session, id: string) {
   if (!/^[A-Za-z0-9_-]{8,64}$/.test(id)) throw new HttpError(400, "identifiant de fichier invalide");
-  const db = await filesDb(env);
+  const store = filesStore(env);
+  const key = `${s.cid}/${id}`;
   if (req.method === "PUT") {
     const mime = (req.headers.get("content-type") ?? "").split(";")[0].trim();
     if (!FILE_TYPES.includes(mime)) throw new HttpError(415, "format accepté : photo (JPEG, PNG, WebP) ou PDF");
     const bytes = new Uint8Array(await req.arrayBuffer());
     if (bytes.length === 0 || bytes.length > MAX_FILE_BYTES) throw new HttpError(413, "fichier vide ou trop lourd (1,4 Mo maximum)");
-    // Idempotent : un renvoi après coupure ne crée pas de doublon.
-    await db.prepare(
-      `INSERT OR IGNORE INTO files (company_id, id, mime, size, data, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-    ).bind(s.cid, id, mime, bytes.length, toBase64(bytes), s.sub, now()).run();
+    // Idempotent : un renvoi après coupure ne remplace pas le fichier déjà reçu.
+    if (!(await store.head(key))) {
+      await store.put(key, bytes, { httpMetadata: { contentType: mime }, customMetadata: { created_by: s.sub, created_at: now() } });
+    }
     return json({ id, size: bytes.length }, 201);
   }
   if (req.method === "GET") {
-    const row = await db.prepare(`SELECT mime, data FROM files WHERE company_id = ? AND id = ?`).bind(s.cid, id).first<{ mime: string; data: string }>();
-    if (!row) throw new HttpError(404, "fichier introuvable");
-    return new Response(fromBase64(row.data), { headers: { "content-type": row.mime, "cache-control": "private, max-age=31536000, immutable" } });
+    const obj = await store.get(key);
+    if (!obj) throw new HttpError(404, "fichier introuvable");
+    return new Response(await obj.arrayBuffer(), {
+      headers: { "content-type": obj.httpMetadata?.contentType ?? "application/octet-stream", "cache-control": "private, max-age=31536000, immutable" },
+    });
   }
   throw new HttpError(405, "méthode non autorisée");
 }
@@ -1041,6 +1100,53 @@ async function handlePublicPortal(req: Request, env: Env, path: string) {
   return json({ company: view.company, client: view.client, ...buildPortal({ companyId: link.companyId, quotes, invoices, payments, credits, today: today() }) });
 }
 
+/** Modèle de l'assistant devis (sortie JSON contrainte par schéma). */
+export const ASSISTANT_MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
+
+/**
+ * Assistant devis : transforme la demande de l'agent en brouillon de devis. Rien n'est
+ * écrit en base hors le compteur du jour ; le brouillon revient à l'appareil, l'agent le vérifie.
+ */
+async function handleQuoteAssistant(req: Request, env: Env, s: Session): Promise<Response> {
+  if (!QUOTE_ROLES.includes(s.role)) throw new HttpError(403, "votre rôle ne fait pas de devis");
+  if (!env.AI) throw new HttpError(503, "assistant indisponible");
+  const body = await readJson<Record<string, unknown>>(req);
+  const message = typeof body.message === "string" ? body.message.trim() : "";
+  if (!message || message.length > MAX_MESSAGE) throw new HttpError(400, "message vide ou trop long");
+  const cand = checkCandidates(body.candidates);
+  if (typeof cand === "string") throw new HttpError(400, cand);
+  const previous = wireToDraft(body.draft, cand);
+  const history = (Array.isArray(body.history) ? body.history : [])
+    .filter((h): h is string => typeof h === "string").slice(-MAX_HISTORY).map((h) => h.slice(0, MAX_MESSAGE));
+
+  // Plafond du jour par entreprise, compté avant l'appel.
+  const day = today();
+  const used = await env.DB.prepare(
+    `INSERT INTO ai_usage (company_id, day, requests) VALUES (?, ?, 1)
+     ON CONFLICT(company_id, day) DO UPDATE SET requests = requests + 1 RETURNING requests`,
+  ).bind(s.cid, day).first<{ requests: number }>();
+  if ((used?.requests ?? 0) > DAILY_AI_REQUESTS) throw new HttpError(429, "plafond du jour atteint pour l'assistant : continuez à la main");
+
+  let raw: unknown;
+  try {
+    const out = await env.AI.run(ASSISTANT_MODEL, {
+      messages: [
+        { role: "system", content: systemPrompt(cand, previous) },
+        ...history.map((h) => ({ role: "user", content: h })),
+        { role: "user", content: message },
+      ],
+      response_format: { type: "json_schema", json_schema: DRAFT_SCHEMA },
+      max_tokens: 900,
+      temperature: 0.1,
+    }) as { response?: unknown };
+    raw = typeof out?.response === "string" ? JSON.parse(out.response) : out?.response;
+  } catch (e) {
+    console.error("assistant devis", e instanceof Error ? e.message : e);
+    throw new HttpError(502, "l'assistant n'a pas répondu : réessayez ou continuez à la main");
+  }
+  return json({ draft: sanitizeDraft(raw, cand) });
+}
+
 async function route(req: Request, env: Env): Promise<Response> {
   const url = new URL(req.url);
   const p = url.pathname;
@@ -1086,6 +1192,7 @@ async function route(req: Request, env: Env): Promise<Response> {
   if (p === "/api/keys" || p.startsWith("/api/keys/")) return handleApiKeys(req, env, session, p.slice("/api/keys".length).replace(/^\//, ""));
   if (p.startsWith("/api/platform/")) return handlePlatform(req, env, session, p.slice("/api/platform/".length));
   if (p.startsWith("/api/files/")) return handleFile(req, env, session, p.slice("/api/files/".length));
+  if (p === "/api/assistant/devis" && m === "POST") return handleQuoteAssistant(req, env, session);
   throw new HttpError(404, "route inconnue");
 }
 

@@ -219,7 +219,7 @@ export function Gains() {
         <Kpi testId="kpi-encaisse" label="Encaissé" value={k.collected} prev={p?.collected} cmp={cmpLabel}
           sub={report.byMethod[0] ? `surtout ${report.byMethod[0].label}` : "aucun encaissement"} />
         <Kpi testId="kpi-marge" label="Marge brute HT" value={k.margin} prev={p?.margin} cmp={cmpLabel} unknown={k.marginRate === null}
-          sub={k.marginRate === null ? "Renseignez les prix d'achat des articles" : `Taux de marge ${pct(k.marginRate, 1)}${k.marginCoverage < 0.999 ? ` · sur ${pct(k.marginCoverage)} du CA` : ""}`} />
+          sub={k.marginRate === null ? "Renseignez les prix d'achat des produits" : `Taux de marge ${pct(k.marginRate, 1)}${k.marginCoverage < 0.999 ? ` · sur ${pct(k.marginCoverage)} du CA` : ""}`} />
         <Kpi testId="kpi-devis" label="Devis signés HT" value={k.quotesSignedAmount}
           sub={k.quotesSent ? `${k.quotesSigned} sur ${k.quotesSent} devis · transformation ${pct(k.conversion)}` : "aucun devis envoyé sur la période"} />
       </div>
