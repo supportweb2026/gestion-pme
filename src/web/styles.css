@@ -2495,3 +2495,23 @@ select.follow-up { width: auto; min-height: 40px; height: 40px; padding: 0 34px 
 .tax-cal-row { display: grid; grid-template-columns: minmax(0, 1fr) 90px 170px 40px; gap: 10px; align-items: end; }
 @media (max-width: 640px) { .tax-cal-row { grid-template-columns: minmax(0, 1fr) 80px; } .tax-cal-row label:first-child { grid-column: 1 / -1; } }
 .dashboard > .dash-list { margin-bottom: 16px; }
+
+/* Assistant devis : conversation, brouillon préparé, saisie en bas. */
+.qa-dialog { width: min(680px, calc(100vw - 32px)); }
+.qa-body { display: flex; flex-direction: column; gap: 14px; min-height: 220px; }
+.qa-examples { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.qa-examples p { width: 100%; margin: 0; }
+.qa-examples .chip { cursor: pointer; border: 1px solid var(--line); background: var(--surface); }
+.qa-turns { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.qa-turn { max-width: 85%; padding: 10px 14px; border-radius: 14px; display: flex; flex-direction: column; gap: 4px; line-height: 1.4; }
+.qa-turn.me { align-self: flex-end; background: var(--accent); color: #fff; border-bottom-right-radius: 4px; }
+.qa-turn.bot { align-self: flex-start; background: var(--subtle); color: var(--ink); border-bottom-left-radius: 4px; }
+.qa-draft { border: 1px solid var(--line); border-radius: var(--radius-lg); padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; }
+.qa-draft-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.qa-lines { width: 100%; border-collapse: collapse; font-size: 0.875rem; }
+.qa-lines td { padding: 6px 0; border-top: 1px solid var(--line); vertical-align: top; }
+.qa-lines td + td { padding-left: 12px; white-space: nowrap; }
+.qa-lines tfoot td { font-weight: 700; }
+.qa-input { border-top: 1px solid var(--line); padding: 12px 20px 16px; display: flex; flex-direction: column; gap: 10px; }
+.qa-input textarea { resize: none; width: 100%; }
+.qa-actions { display: flex; justify-content: flex-end; gap: 10px; }

@@ -31,6 +31,7 @@ import { QuoteProjectBanner } from "./projects/QuoteProjectBanner.tsx";
 import { useValidateOnOpen } from "../projectInvoices.ts";
 import { canShareFiles, downloadFile, makePdfFile, shareFile } from "../pdfActions.ts";
 import { useStock } from "../stock.ts";
+import { QuoteAssistant } from "./QuoteAssistant.tsx";
 import { defaultNote } from "../../shared/branding.ts";
 import { qtyFr } from "../../shared/stock.ts";
 import {
@@ -179,6 +180,8 @@ let NEW_DOC_CLIENT = "";
 export function presetNewDoc(clientId: string) {
   NEW_DOC_CLIENT = clientId;
 }
+/** Lignes et objet préparés par l'assistant devis pour le prochain nouveau devis. */
+let NEW_DOC_PREFILL: { lines: InvoiceLine[]; subject: string } | null = null;
 
 export function Documents({ view, open, setOpen }: { view: DocView; open: string | null; setOpen: (id: string | null) => void }) {
   const v = VIEWS[view];
@@ -186,6 +189,7 @@ export function Documents({ view, open, setOpen }: { view: DocView; open: string
   const { go, session } = useApp();
   // Reprise d'historique d'un autre logiciel : ouverte depuis la liste, pour la direction.
   const [importing, setImporting] = useState(false);
+  const [assistant, setAssistant] = useState(false);
   const all = useTable(kind);
   const docs = useMemo(() => all.filter((d) => (v.types ? v.types.includes(quoteTypeOf(d.data)) : true) && (v.match ? v.match(d) : true)), [all, v]);
   const clients = useTable("clients");
@@ -280,6 +284,12 @@ export function Documents({ view, open, setOpen }: { view: DocView; open: string
   const newLabel = v.origin ? null : newType ? QUOTE_TYPES[newType].newLabel : cfg.newLabel;
   const otherTypes = (v.types ?? []).slice(1);
   const startNew = (t: QuoteType | null = newType) => { NEW_DOC_TYPE = t; setOpen("new"); };
+  const fromAssistant = (p: { clientId: string; lines: InvoiceLine[]; subject: string }) => {
+    NEW_DOC_CLIENT = p.clientId;
+    NEW_DOC_PREFILL = { lines: p.lines, subject: p.subject };
+    setAssistant(false);
+    startNew("quote");
+  };
   const typesPresent = kind === "quotes" ? (Object.keys(QUOTE_TYPES) as QuoteType[]).filter((t) => index.some((r) => r.type === t)) : [];
   const narrowed = Boolean(q || list.period !== "all" || list.client || list.type || shownFilter !== "all");
   const noClient = clients.length === 0;
@@ -312,12 +322,14 @@ export function Documents({ view, open, setOpen }: { view: DocView; open: string
               </button>
             )}
             {otherTypes.map((t) => <button key={t} onClick={() => startNew(t)} disabled={noClient}>{QUOTE_TYPES[t].newLabel}</button>)}
+            {view === "quotes" && <button onClick={() => setAssistant(true)} disabled={noClient}>Faire un devis avec l'assistant</button>}
             <button className="primary" onClick={() => startNew()} disabled={noClient} aria-describedby={noClient ? "need-client" : undefined}>
               {newLabel}
             </button>
           </div>
         )}
       </div>
+      {assistant && <QuoteAssistant onOpen={fromAssistant} onClose={() => setAssistant(false)} />}
       <SalesFlow current={view as Tab} />
       {v.origin && docs.length > 0 && <p className="view-hint">{v.origin.text}</p>}
       {importing && <ImportHistory />}
@@ -472,7 +484,12 @@ function DocEditor({ kind, record, clients, backLabel, onClose, onOpen }: {
   });
   const [date, setDate] = useState(text(record?.data.date) || today());
   const [dueDate, setDueDate] = useState(text(record?.data.due_date ?? record?.data.valid_until) || addDays(today(), paymentDays));
-  const [lines, setLines] = useState<InvoiceLine[]>(() => (record ? linesOf(record) : [emptyLine()]).map((l) => ({ ...l })));
+  const [prefill] = useState(() => {
+    const p = record ? null : NEW_DOC_PREFILL;
+    NEW_DOC_PREFILL = null;
+    return p;
+  });
+  const [lines, setLines] = useState<InvoiceLine[]>(() => (record ? linesOf(record) : prefill?.lines.length ? prefill.lines : [emptyLine()]).map((l) => ({ ...l })));
   const [notes, setNotes] = useState(text(record?.data.notes) || (record ? "" : defaultNote(settings, kind)));
   // Note par défaut (Réglages, Apparence) : reprise dès que les réglages sont chargés.
   const presetNote = record ? "" : defaultNote(settings, kind);
@@ -481,7 +498,7 @@ function DocEditor({ kind, record, clients, backLabel, onClose, onOpen }: {
   }, [presetNote]);
   // Références imprimées en tête du document.
   const refs = docRefs(record?.data);
-  const [subject, setSubject] = useState(refs.subject);
+  const [subject, setSubject] = useState(refs.subject || prefill?.subject || "");
   const [clientRef, setClientRef] = useState(refs.clientRef);
   const [paymentTerms, setPaymentTerms] = useState(refs.paymentTerms);
   const [showDetail, setShowDetail] = useState(false);

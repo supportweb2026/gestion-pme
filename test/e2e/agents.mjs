@@ -6,7 +6,8 @@
  *  - un devis prend l'agent du client ; le directeur peut l'attribuer à un autre agent ;
  *  - un agent ne voit que ses ventes, sa fiche, et ni les fiches ni les ventes des autres ;
  *  - tableaux de bord : commercial (meilleurs vendeurs, objectifs), agent (ses seules ventes),
- *    direction (calendrier fiscal, actions, tendance, classements).
+ *    direction (calendrier fiscal, actions, tendance, classements) ;
+ *  - assistant devis : demande écrite, devis prérempli ouvert, vérifié puis finalisé.
  *
  * Prérequis : `npm run build`, Playwright.
  *   node test/e2e/agents.mjs
@@ -207,8 +208,7 @@ try {
   await W.page.reload();
   await W.synced();
   await W.nav("Tableau de bord");
-  await w.getByTestId("my-target").waitFor();
-  assert.match(await w.getByTestId("my-target").textContent(), /60 000 000/);
+  await w.getByTestId("my-target").getByText(/60 000 000/).waitFor();
   await w.getByTestId("last-quotes").getByText("Comilog").waitFor();
   assert.equal(await w.getByTestId("podium").count(), 0, "pas de classement de l'équipe");
   const awaText = await w.locator("main").textContent();
@@ -235,8 +235,36 @@ try {
   await a.getByText("Trésorerie à venir").waitFor();
   await A.shot("tableau-direction.png");
 
+  step("Assistant devis : l'agent écrit sa demande, ouvre le devis prérempli et le finalise");
+  await A.nav("Produits");
+  await a.getByRole("button", { name: "Nouveau produit" }).click();
+  await a.getByLabel("Désignation").fill("Reportage photo");
+  await a.getByLabel("Prix unitaire HT (FCFA)").fill("250000");
+  await a.getByRole("button", { name: "Enregistrer" }).click();
+  await a.getByRole("cell", { name: "Reportage photo" }).first().waitFor();
+  await A.synced();
+  await W.synced();
+  await W.nav("Devis");
+  await w.getByRole("button", { name: "Faire un devis avec l'assistant" }).click();
+  const qa = w.getByTestId("quote-assistant");
+  await qa.getByLabel("Votre demande").fill("Devis pour Comilog : 3 jours de reportage photo, remise 10 %");
+  await qa.getByRole("button", { name: "Envoyer" }).click();
+  const draft = qa.getByTestId("qa-draft");
+  await draft.getByText("Comilog").waitFor();
+  await draft.getByText("Reportage photo").waitFor();
+  assert.match(await draft.textContent(), /3 × 250 000 FCFA/);
+  assert.match(await draft.textContent(), /675 000 FCFA/, "remise de 10 % comprise");
+  await W.shot("assistant-devis.png");
+  await qa.getByRole("button", { name: "Ouvrir le devis" }).click();
+  assert.equal(await w.getByLabel("Client", { exact: true }).locator("option:checked").textContent(), "Comilog");
+  assert.equal(await w.getByLabel("Désignation").first().inputValue(), "Reportage photo");
+  await w.getByRole("button", { name: "Finaliser le devis" }).click();
+  await w.getByRole("button", { name: "Télécharger le PDF" }).first().waitFor();
+  await W.synced();
+  assert.ok(!(await w.getByTestId("sync-pill").textContent()).includes("refus"));
+
   assert.deepEqual(errors, []);
-  console.log("\nRecette de la force de vente et des tableaux de bord réussie.");
+  console.log("\nRecette de la force de vente, des tableaux de bord et de l'assistant devis réussie.");
 } finally {
   await browser.close();
   server.kill();
