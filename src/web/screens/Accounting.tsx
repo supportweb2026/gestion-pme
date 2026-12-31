@@ -11,6 +11,7 @@ import {
   isBalanced, JOURNALS, trialBalance, vatReturn, type Entry, type EntryLine,
 } from "../../shared/accounting.ts";
 import type { SyncRecord } from "../../shared/sync.ts";
+import { fiscalSettings } from "../../shared/taxes.ts";
 
 type View = "journal" | "ledger" | "balance" | "statements" | "vat" | "od" | "closing";
 const VIEWS: [View, string][] = [
@@ -61,7 +62,7 @@ function useBooks() {
     [invoices, credit_notes, payments, expenses, journal_entries, articles, clients],
   );
   const clientName = (id: string) => text(clients.find((c) => c.id === id)?.data.name) || id;
-  return { entries, invoices, credit_notes, journal_entries, clientName };
+  return { entries, invoices, credit_notes, payments, journal_entries, clientName };
 }
 
 export function Accounting() {
@@ -111,7 +112,10 @@ export function Accounting() {
       {view === "ledger" && <LedgerView entries={books.entries} from={from} to={to} />}
       {view === "balance" && <BalanceView entries={books.entries} from={from} to={to} clientName={books.clientName} />}
       {view === "statements" && <StatementsView entries={books.entries} from={from} to={to} />}
-      {view === "vat" && <VatView entries={books.entries} from={from} to={to} invoices={books.invoices} credits={books.credit_notes} />}
+      {view === "vat" && (
+        <VatView entries={books.entries} from={from} to={to} invoices={books.invoices} credits={books.credit_notes}
+          payments={books.payments} cashBasis={!fiscalSettings(settings).vatOnDebits} />
+      )}
       {view === "od" && <OdView rows={books.journal_entries} closedUntil={closedUntil} />}
       {view === "closing" && <ClosingView closedUntil={closedUntil} />}
     </section>
@@ -312,17 +316,19 @@ function StatementsView({ entries, from, to }: { entries: Entry[]; from: string;
   );
 }
 
-function VatView({ entries, from, to, invoices, credits }: { entries: Entry[]; from: string; to: string; invoices: SyncRecord[]; credits: SyncRecord[] }) {
-  const v = vatReturn(entries, from, to, invoices, credits);
+function VatView({ entries, from, to, invoices, credits, payments, cashBasis }: {
+  entries: Entry[]; from: string; to: string; invoices: SyncRecord[]; credits: SyncRecord[]; payments: SyncRecord[]; cashBasis: boolean;
+}) {
+  const v = vatReturn(entries, from, to, invoices, credits, { cashBasis, payments });
   return (
     <div className="card section-card">
       <h3>Déclaration de TVA du {formatDate(from)} au {formatDate(to)}</h3>
       <table className="books">
         <thead><tr><th>Opérations imposables</th><th className="right">Base HT</th><th className="right">TVA</th></tr></thead>
         <tbody>
-          {v.bases.length === 0 && <tr><td colSpan={3} className="muted">Aucune vente sur la période.</td></tr>}
-          {v.bases.map((b) => <tr key={b.rate}><td>Ventes au taux de {b.rate} %</td><td className="right mono">{formatAmount(b.base, false)}</td><td className="right mono">{formatAmount(b.vat, false)}</td></tr>)}
-          <tr className="sub-row"><td colSpan={2}>TVA collectée (compte 4431)</td><td className="right mono">{formatAmount(v.collected, false)}</td></tr>
+          {v.bases.length === 0 && <tr><td colSpan={3} className="muted">{cashBasis ? "Aucun encaissement sur la période." : "Aucune vente sur la période."}</td></tr>}
+          {v.bases.map((b) => <tr key={b.rate}><td>{cashBasis ? "Encaissements" : "Ventes"} au taux de {b.rate} %</td><td className="right mono">{formatAmount(b.base, false)}</td><td className="right mono">{formatAmount(b.vat, false)}</td></tr>)}
+          <tr className="sub-row"><td colSpan={2}>{cashBasis ? "TVA collectée sur les encaissements" : "TVA collectée (compte 4431)"}</td><td className="right mono">{formatAmount(v.collected, false)}</td></tr>
           <tr><td colSpan={2}>TVA récupérable sur achats (4452)</td><td className="right mono">{formatAmount(v.deductibleGoods, false)}</td></tr>
           <tr><td colSpan={2}>TVA récupérable sur services (4454)</td><td className="right mono">{formatAmount(v.deductibleServices, false)}</td></tr>
           <tr className="sub-row"><td colSpan={2}>Total TVA déductible</td><td className="right mono">{formatAmount(v.deductible, false)}</td></tr>
@@ -333,8 +339,10 @@ function VatView({ entries, from, to, invoices, credits }: { entries: Entry[]; f
         </tbody>
       </table>
       <p className="muted small">
-        Calcul selon le régime des débits (TVA exigible à la facturation). Faites valider le régime applicable à votre
-        activité, les éventuelles taxes annexes et le formulaire officiel par votre comptable avant dépôt.
+        {cashBasis
+          ? "Calcul selon le régime des encaissements, choisi dans Réglages : la TVA est due à mesure que vos clients paient, au prorata de chaque facture (avoirs déduits)."
+          : "Calcul selon le régime des débits, choisi dans Réglages : la TVA est due dès la facturation."}
+        {" "}Faites valider le régime applicable à votre activité, les éventuelles taxes annexes et le formulaire officiel par votre comptable avant dépôt.
       </p>
     </div>
   );

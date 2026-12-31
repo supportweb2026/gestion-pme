@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { computeTotals, docTaxes, invoiceBalance } from "../src/shared/invoice.ts";
-import { CASH_LIMIT_XAF, DEFAULT_VAT_RATES, fiscalMentions, fiscalSettings, newDocTaxFields } from "../src/shared/taxes.ts";
+import { CASH_LIMIT_XAF, DEFAULT_VAT_RATES, expenseVatRates, fiscalMentions, fiscalSettings, newDocTaxFields } from "../src/shared/taxes.ts";
 import { generateEntries, isBalanced } from "../src/shared/accounting.ts";
 
 const lines = [
@@ -65,4 +65,10 @@ test("comptabilité : CSS en 4478, retenue subie en 4492, client au net à payer
   assert.equal(by("4492")?.debit, 114_000);
   assert.equal(by("4478")?.credit, 10_000);
   assert.equal(by("4431")?.credit, 180_000);
+});
+
+test("Dépenses : taux de TVA des réglages, le taux déjà saisi reste proposé", () => {
+  assert.deepEqual(expenseVatRates(DEFAULT_VAT_RATES), [18, 10, 5, 3]);
+  assert.deepEqual(expenseVatRates(fiscalSettings({ vat_rates: [18, 0] }).vatRates), [18]);
+  assert.deepEqual(expenseVatRates([18, 0], 10), [18, 10]);
 });

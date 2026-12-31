@@ -31,6 +31,7 @@ export const CHART: Record<string, string> = {
   "401": "Fournisseurs",
   "411": "Clients",
   "419": "Clients, avances reçues",
+  "4191": "Clients, avances et acomptes reçus",
   "421": "Personnel, rémunérations dues",
   "431": "Sécurité sociale",
   "4431": "État, TVA facturée sur ventes",
@@ -409,36 +410,108 @@ export function balanceSheet(rows: BalanceRow[]) {
   return { assets, liabilities, totalAssets, totalLiabilities, result };
 }
 
-/** Déclaration de TVA d'une période (régime des débits : TVA due à la facturation). */
-export function vatReturn(entries: Entry[], from: string, to: string, invoices: Rec[], credits: Rec[]) {
+/** Base HT et TVA par taux d'un document, en francs CFA. */
+function basesOf(r: Rec): Map<number, { base: number; vat: number }> {
+  const { rate, decimals } = docCurrency(r);
+  const out = new Map<number, { base: number; vat: number }>();
+  for (const l of (r.data.lines as InvoiceLine[]) ?? []) {
+    const b = out.get(l.vatRate) ?? { base: 0, vat: 0 };
+    b.base += toXaf(lineNet(l, decimals), rate);
+    b.vat += toXaf(lineVat(l, decimals), rate);
+    out.set(l.vatRate, b);
+  }
+  return out;
+}
+
+/** Ce que le client doit payer pour un document (TTC, CSS comprise, retenue à la source déduite), en francs CFA. */
+function receivableOf(r: Rec): number {
+  const { rate, decimals } = docCurrency(r);
+  const t = computeTotals((r.data.lines as InvoiceLine[]) ?? [], decimals, docTaxes(r.data));
+  const vat = [...basesOf(r).values()].reduce((n, b) => n + b.vat, 0);
+  const net = [...basesOf(r).values()].reduce((n, b) => n + b.base, 0);
+  return net + vat + toXaf(t.css, rate) - toXaf(t.withholding, rate);
+}
+
+export interface VatOptions {
+  /**
+   * Régime des encaissements (le régime par défaut des réglages) : la TVA collectée est
+   * due au fur et à mesure des encaissements, au prorata de chaque facture.
+   */
+  cashBasis?: boolean;
+  payments?: Rec[];
+}
+
+/**
+ * Déclaration de TVA d'une période. Par défaut, régime des débits : TVA due à la facturation.
+ * Avec `cashBasis`, régime des encaissements : chaque encaissement de la période porte la part
+ * de TVA de sa facture (avoirs rattachés déduits) ; un avoir sans facture rattachée compte à sa date.
+ * La TVA récupérable vient des dépenses, comptabilisées à leur paiement : elle est la même dans les deux régimes.
+ */
+export function vatReturn(entries: Entry[], from: string, to: string, invoices: Rec[], credits: Rec[], opts: VatOptions = {}) {
   const rows = trialBalance(entries, from, to);
-  const collected = -sumWhere(rows, (a) => a === "4431", 1);
   const deductibleGoods = sumWhere(rows, (a) => a === "4452", 1);
   const deductibleServices = sumWhere(rows, (a) => a === "4454", 1);
   const deductible = deductibleGoods + deductibleServices;
-  // Bases imposables par taux, à partir des lignes des factures et avoirs validés.
   const bases = new Map<number, { base: number; vat: number }>();
-  const add = (r: Rec, sign: 1 | -1) => {
-    if (r.data.status !== "validated" || !inPeriod(str(r.data.date), from, to)) return;
-    const { rate, decimals } = docCurrency(r);
-    for (const l of (r.data.lines as InvoiceLine[]) ?? []) {
-      const b = bases.get(l.vatRate) ?? { base: 0, vat: 0 };
-      b.base += sign * toXaf(lineNet(l, decimals), rate);
-      b.vat += sign * toXaf(lineVat(l, decimals), rate);
-      bases.set(l.vatRate, b);
+  const addTo = (from: Map<number, { base: number; vat: number }>, factor: number) => {
+    for (const [rate, v] of from) {
+      const b = bases.get(rate) ?? { base: 0, vat: 0 };
+      b.base += Math.round(v.base * factor);
+      b.vat += Math.round(v.vat * factor);
+      bases.set(rate, b);
     }
   };
-  invoices.forEach((r) => add(r, 1));
-  credits.forEach((r) => add(r, -1));
-  const net = collected - deductible;
+  const validated = (r: Rec) => r.data.status === "validated" && !r.data._deleted;
+  let collected: number;
+
+  if (!opts.cashBasis) {
+    collected = -sumWhere(rows, (a) => a === "4431", 1);
+    // Bases imposables par taux, à partir des lignes des factures et avoirs validés.
+    for (const r of invoices) if (validated(r) && inPeriod(str(r.data.date), from, to)) addTo(basesOf(r), 1);
+    for (const r of credits) if (validated(r) && inPeriod(str(r.data.date), from, to)) addTo(basesOf(r), -1);
+  } else {
+    const invoiceById = new Map(invoices.filter(validated).map((i) => [i.id, i]));
+    // Chaque facture, avoirs rattachés déduits : bases par taux et montant à encaisser.
+    const net = new Map<string, { bases: Map<number, { base: number; vat: number }>; due: number }>();
+    for (const inv of invoiceById.values()) net.set(inv.id, { bases: basesOf(inv), due: receivableOf(inv) });
+    for (const c of credits) {
+      if (!validated(c)) continue;
+      const n = net.get(str(c.data.invoice_id));
+      if (!n) {
+        // Avoir sans facture rattachée : déduit à sa date, comme au régime des débits.
+        if (inPeriod(str(c.data.date), from, to)) addTo(basesOf(c), -1);
+        continue;
+      }
+      for (const [rate, v] of basesOf(c)) {
+        const b = n.bases.get(rate) ?? { base: 0, vat: 0 };
+        b.base -= v.base;
+        b.vat -= v.vat;
+        n.bases.set(rate, b);
+      }
+      n.due -= receivableOf(c);
+    }
+    for (const p of opts.payments ?? []) {
+      if (p.data._deleted || !inPeriod(str(p.data.date), from, to)) continue;
+      const inv = invoiceById.get(str(p.data.invoice_id));
+      const n = inv && net.get(inv.id);
+      if (!inv || !n || n.due <= 0) continue;
+      const settled = toXaf(num(p.data.amount), docCurrency(inv).rate);
+      if (settled <= 0) continue;
+      addTo(n.bases, Math.min(1, settled / n.due));
+    }
+    collected = [...bases.values()].reduce((s, b) => s + b.vat, 0);
+  }
+
+  const balance = collected - deductible;
   return {
-    bases: [...bases.entries()].sort((a, b) => b[0] - a[0]).map(([rate, v]) => ({ rate, ...v })),
+    bases: [...bases.entries()].filter(([, v]) => v.base !== 0 || v.vat !== 0).sort((a, b) => b[0] - a[0]).map(([rate, v]) => ({ rate, ...v })),
     collected,
     deductibleGoods,
     deductibleServices,
     deductible,
-    due: Math.max(0, net),
-    credit: Math.max(0, -net),
+    due: Math.max(0, balance),
+    credit: Math.max(0, -balance),
+    cashBasis: Boolean(opts.cashBasis),
   };
 }
 

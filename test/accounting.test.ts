@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  accountLedger, balanceSheet, clientBalance, entriesToCsv, generateEntries, incomeStatement, isBalanced, trialBalance, vatReturn,
+  accountLabel, accountLedger, balanceSheet, clientBalance, entriesToCsv, generateEntries, incomeStatement, isBalanced, trialBalance, vatReturn,
   type LedgerInput,
 } from "../src/shared/accounting.ts";
 
@@ -95,6 +95,26 @@ test("TVA : collectée − déductible, bases par taux", () => {
   assert.equal(v.deductible, 18000);
   assert.equal(v.due, 27000);
   assert.deepEqual(v.bases, [{ rate: 18, base: 250000, vat: 45000 }]);
+});
+
+test("TVA au régime des encaissements : la part de TVA des sommes encaissées, avoir rattaché déduit", () => {
+  // Facture 472 000 TTC, avoir rattaché 177 000 : reste 295 000 dont 45 000 de TVA. 200 000 encaissés en octobre.
+  const v = vatReturn(entries, "2026-10-01", "2026-10-31", input.invoices, input.credit_notes, { cashBasis: true, payments: input.payments });
+  assert.equal(v.cashBasis, true);
+  assert.equal(v.collected, Math.round(45000 * 200000 / 295000));
+  assert.deepEqual(v.bases, [{ rate: 18, base: Math.round(250000 * 200000 / 295000), vat: Math.round(45000 * 200000 / 295000) }]);
+  assert.equal(v.deductible, 18000, "la TVA des dépenses ne change pas de régime");
+  assert.equal(v.due, v.collected - 18000);
+  // Rien d'encaissé en novembre : aucune TVA collectée.
+  assert.equal(vatReturn(entries, "2026-11-01", "2026-11-30", input.invoices, input.credit_notes, { cashBasis: true, payments: input.payments }).collected, 0);
+  // Le solde encaissé plus tard porte le reste de la TVA ; un trop-perçu ne compte pas deux fois.
+  const later = [...input.payments, { id: "pay-2", data: { invoice_id: "fa-1", client_id: "cli-1", date: "2026-11-02", amount: 500000, method: "cash" } }];
+  const nov = vatReturn(entries, "2026-11-01", "2026-11-30", input.invoices, input.credit_notes, { cashBasis: true, payments: later });
+  assert.equal(nov.collected, 45000);
+});
+
+test("Plan comptable : les acomptes reçus ont leur intitulé (4191)", () => {
+  assert.equal(accountLabel("4191"), "Clients, avances et acomptes reçus");
 });
 
 test("Export CSV : en-tête FEC, une ligne par mouvement", () => {

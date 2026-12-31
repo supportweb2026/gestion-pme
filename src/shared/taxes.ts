@@ -93,3 +93,14 @@ export function fiscalMentions(opts: {
   }
   return out;
 }
+
+/**
+ * Taux de TVA proposés pour une dépense : ceux des réglages de l'entreprise, du plus
+ * élevé au plus bas, sans 0 (« Aucune ») ; le taux déjà enregistré reste choisi même
+ * s'il a été retiré des réglages depuis.
+ */
+export function expenseVatRates(rates: number[], current = 0): number[] {
+  const all = new Set(rates.filter((r) => r > 0));
+  if (current > 0) all.add(current);
+  return [...all].sort((a, b) => b - a);
+}

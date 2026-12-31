@@ -121,7 +121,7 @@ export function OpenOrders({ articles, levels }: { articles: SyncRecord[]; level
   const units = new Map(articles.map((a) => [a.id, text(a.data.unit)]));
 
   async function receive(o: SyncRecord) {
-    if (!confirm(`Réceptionner la commande ${text(o.data.reference)} ? Les quantités entrent en stock.`)) return;
+    if (!confirm(`Réceptionner la commande ${text(o.data.reference)} ? Les quantités entrent en stock.\n\nPour la comptabilité, saisissez ensuite la facture du fournisseur dans Dépenses, catégorie « Achats de marchandises ».`)) return;
     setBusy(o.id);
     try {
       const lines = (o.data.lines as PurchaseLine[]) ?? [];
