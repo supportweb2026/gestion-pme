@@ -380,7 +380,9 @@ test("lot 5 : l'employé commente, mais ne reclasse pas une tâche d'un projet q
 
 test("create_project : projet interne sans montant ; refusé à un employé ; doublon refusé", async () => {
   const c = await connect("dnt@ido.ga");
-  const r = await tool(c.access!, "create_project", { name: "IDO – Pilotage", description: "Remplace Trello", end_date: "2026-12-31" });
+  // Fin prévue dans 60 jours : le projet démarre aujourd'hui, la fin ne doit pas le précéder.
+  const endDate = new Date(Date.now() + 60 * 86_400_000).toISOString().slice(0, 10);
+  const r = await tool(c.access!, "create_project", { name: "IDO – Pilotage", description: "Remplace Trello", end_date: endDate });
   assert.equal(r.isError, false, JSON.stringify(r));
   const id = r.structuredContent.project.id;
   const list = await tool(c.access!, "list_projects");
