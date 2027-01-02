@@ -250,9 +250,11 @@ test("droits : un employé ne voit aucun montant et ses écritures interdites so
   const block = await tool(c.access!, "update_task", { task_id: "tsk-1", blocked: true, block_reason: "client", block_note: "Logo attendu" });
   assert.equal(block.isError, false, block.content[0].text);
   assert.equal(block.structuredContent.task.blocked, true);
-  const t = await tool(c.access!, "log_time", { task_id: "tsk-1", hours: 2, date: "2026-11-21" });
+  // Saisie de temps limitée aux 7 derniers jours : date relative pour que le test ne vieillisse pas.
+  const recent = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10);
+  const t = await tool(c.access!, "log_time", { task_id: "tsk-1", hours: 2, date: recent });
   assert.equal(t.isError, false, t.content[0].text);
-  const tooMuch = await tool(c.access!, "log_time", { task_id: "tsk-1", hours: 23, date: "2026-11-21" });
+  const tooMuch = await tool(c.access!, "log_time", { task_id: "tsk-1", hours: 23, date: recent });
   assert.equal(tooMuch.isError, true);
   // Compte désactivé : jeton refusé tout de suite.
   await call("/api/users/update", { id: employee.id, active: false }, admin.token);
@@ -378,7 +380,9 @@ test("lot 5 : l'employé commente, mais ne reclasse pas une tâche d'un projet q
 
 test("create_project : projet interne sans montant ; refusé à un employé ; doublon refusé", async () => {
   const c = await connect("dnt@ido.ga");
-  const r = await tool(c.access!, "create_project", { name: "IDO – Pilotage", description: "Remplace Trello", end_date: "2026-12-31" });
+  // Fin prévue dans 60 jours : le projet démarre aujourd'hui, la fin ne doit pas le précéder.
+  const endDate = new Date(Date.now() + 60 * 86_400_000).toISOString().slice(0, 10);
+  const r = await tool(c.access!, "create_project", { name: "IDO – Pilotage", description: "Remplace Trello", end_date: endDate });
   assert.equal(r.isError, false, JSON.stringify(r));
   const id = r.structuredContent.project.id;
   const list = await tool(c.access!, "list_projects");

@@ -30,7 +30,7 @@ export const totalsOf = (r: SyncRecord | null | undefined) => computeTotals(line
 export const netXafOf = (r: SyncRecord | null | undefined) => toXaf(totalsOf(r).net, rateOf(r));
 
 /** Situation de chaque facture à partir des encaissements et des avoirs validés. */
-export function invoiceSituations(invoices: SyncRecord[], payments: SyncRecord[], credits: SyncRecord[]): Map<string, Situation> {
+export function invoiceSituations(invoices: SyncRecord[], payments: SyncRecord[], credits: SyncRecord[], now = today()): Map<string, Situation> {
   const paidBy = new Map<string, number[]>();
   for (const p of payments) {
     const id = String(p.data.invoice_id ?? "");
@@ -42,7 +42,6 @@ export function invoiceSituations(invoices: SyncRecord[], payments: SyncRecord[]
     const id = String(c.data.invoice_id ?? "");
     creditedBy.set(id, [...(creditedBy.get(id) ?? []), totalsOf(c).payable]);
   }
-  const now = today();
   const out = new Map<string, Situation>();
   for (const inv of invoices) {
     const t = { ...totalsOf(inv), currency: currencyOf(inv), rate: rateOf(inv) };
